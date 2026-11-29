@@ -115,6 +115,8 @@ class ExecutionAction(TenantRow, Base):
     payload: Mapped[dict] = mapped_column(JSON, server_default="{}")
     idempotency_key: Mapped[str] = mapped_column(String(255))
     external_id: Mapped[str | None] = mapped_column(String(255))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    insights_last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     __table_args__ = (
         ForeignKeyConstraint(["workspace_id", "execution_id"], ["executions.workspace_id", "executions.id"]),
         UniqueConstraint("workspace_id", "idempotency_key"), UniqueConstraint("workspace_id", "id"),
