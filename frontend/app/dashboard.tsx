@@ -430,6 +430,13 @@ export default function Dashboard() {
     null,
   );
   const [draftGenerating, setDraftGenerating] = useState(false);
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [imageSubmitting, setImageSubmitting] = useState(false);
+  const imageContextRef = useRef("");
+  imageContextRef.current = `${selectedStrategy}:${editingDraft?.id ?? "new"}`;
+  const [imageRun, setImageRun] = useState<{ id: string; strategy: number; draft: number | null } | null>(null);
+  const [imageCandidate, setImageCandidate] = useState<string | null>(null);
+  const [imageError, setImageError] = useState("");
   const [reviewSubmittingId, setReviewSubmittingId] = useState<number | null>(
     null,
   );
@@ -591,6 +598,23 @@ export default function Dashboard() {
     }, 2000);
     return () => clearInterval(timer);
   }, [runs, key, base]);
+  useEffect(() => {
+    setImageRun(null);
+    setImageCandidate(null);
+    setImageError("");
+  }, [selectedStrategy, editingDraft?.id]);
+  useEffect(() => {
+    if (!imageRun) return;
+    const run = runs.find((item) => item.run_id === imageRun.id);
+    if (run?.status === "COMPLETED") {
+      if (run.output_payload?.image_url) setImageCandidate(run.output_payload.image_url);
+      else setImageError("圖片工作完成，但沒有收到圖片，請重試。");
+      setImageRun(null);
+    } else if (run?.status === "FAILED") {
+      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
+      setImageRun(null);
+    }
+  }, [runs, imageRun]);
   useEffect(() => {
     if (!key || !selectedStrategy) {
       setDrafts([]);
@@ -1034,6 +1058,38 @@ export default function Dashboard() {
       setMediaUploading(null);
     }
   }
+  async function generateImage() {
+    if (!selectedStrategy || !imagePrompt.trim()) {
+      setImageError("請先選擇 Strategy 並輸入圖片方向。");
+      return;
+    }
+    setImageError("");
+    setImageSubmitting(true);
+    const context = imageContextRef.current;
+    try {
+      const strategy = selectedStrategy;
+      const draft = editingDraft?.id ?? null;
+      const run = await call(`/strategies/${strategy}/image-generation-runs`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: imagePrompt, caption: draftForm.caption, image_requirements: draftForm.imageRequirement }),
+      });
+      if (context !== imageContextRef.current) return;
+      setImageCandidate(null);
+      setImageRun({ id: run.run_id, strategy, draft });
+      setRuns((all) => [run, ...all]);
+    } catch (cause) {
+      if (context === imageContextRef.current) setImageError(cause instanceof Error ? cause.message : "無法建立圖片生成工作。");
+    } finally {
+      setImageSubmitting(false);
+    }
+  }
+  function useGeneratedImage() {
+    if (!imageCandidate) return;
+    if (draftForm.postFormat === "image" && draftForm.imageUrls.trim() && !window.confirm("目前已有圖片，確定替換為這張生成圖片嗎？")) return;
+    setDraftForm((current) => ({ ...current, imageUrls: current.postFormat === "image" ? imageCandidate : [current.imageUrls.trim(), imageCandidate].filter(Boolean).join("\n") }));
+    setImageCandidate(null);
+    setFeedback("圖片已加入草稿，請儲存內容提案。");
+  }
   async function generateDraft() {
     if (!selectedStrategy) return setError("請先選擇一筆 Strategy。");
     setDraftGenerating(true);
@@ -1204,7 +1260,7 @@ export default function Dashboard() {
   const current = runs.find((run) => run.run_id === selected);
   const canStartContentProposal = current?.status === "COMPLETED";
   const strategyRuns = runs.filter(
-    (run) => run.input_payload.job_type !== "CONTENT_DRAFT",
+    (run) => !["CONTENT_DRAFT", "IMAGE_GENERATION"].includes(run.input_payload.job_type),
   );
   const legacyStrategyRuns = strategyRuns.filter(
     (run) => run.status === "COMPLETED" && !strategyIdForRun(run),
@@ -2094,6 +2150,20 @@ export default function Dashboard() {
                       placeholder="學生展示實作成品"
                     />
                   </Field>
+                )}
+                {draftForm.postFormat !== "reel" && (
+                  <section className="rounded-xl border border-maker-line bg-blue-50 p-4" aria-label="AI 生成圖片">
+                    <h4 className="m-0 font-semibold">AI 生成圖片</h4>
+                    <p className="my-2 text-sm text-maker-muted">會參考目前的活動、文案與圖片素材需求。生成後請先預覽，再選擇使用。</p>
+                    <label className="text-sm font-semibold">圖片方向
+                      <textarea className="input mt-1 min-h-20" value={imagePrompt} maxLength={2000} onChange={(event) => setImagePrompt(event.target.value)} placeholder="例如：明亮的工作坊，學生一起製作循線車" />
+                    </label>
+                    <button type="button" className="mt-2 rounded-lg bg-maker-blue px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" onClick={generateImage} disabled={imageSubmitting || !!imageRun || !selectedStrategy || isViewingPublishedDraft || editingDraft?.status === "EXECUTING"}>
+                      {imageRun || imageSubmitting ? "圖片生成中，等待背景工作…" : imageCandidate ? "重新生成" : "生成圖片"}
+                    </button>
+                    {imageError && <p role="alert" className="text-sm text-red-700">{imageError}</p>}
+                    {imageCandidate && <div className="mt-3"><img src={imageCandidate} alt="AI 生成的候選圖片" className="max-h-80 rounded-lg object-contain" /><button type="button" className="mt-2 rounded-lg bg-maker-blue px-3 py-2 text-sm font-semibold text-white" onClick={useGeneratedImage}>使用這張</button></div>}
+                  </section>
                 )}
                 {draftForm.postFormat !== "image" && (
                   <Field label="影音素材需求（選填，每行一項）">

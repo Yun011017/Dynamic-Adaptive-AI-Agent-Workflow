@@ -372,6 +372,12 @@ class AgentRunCreate(BaseModel):
         return _normalize_constraints(value)
 
 
+class ImageGenerationRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=2000)
+    caption: str = Field(default="", max_length=5000)
+    image_requirements: str = Field(default="", max_length=2000)
+
+
 class AgentRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     run_id: str

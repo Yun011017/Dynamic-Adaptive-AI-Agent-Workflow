@@ -76,6 +76,45 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.client.get("/goals", headers={"Authorization":"Bearer wrong"}).status_code, 401)
         self.assertEqual(self.client.get("/goals", headers=self.headers).status_code, 200)
 
+    def test_image_generation_queue_and_worker(self):
+        import base64
+        from unittest.mock import MagicMock
+        from pydantic import SecretStr
+        from app.models import MediaAsset
+
+        with SessionLocal() as session:
+            tenant = session.query(Workspace).filter_by(slug="development").one().id
+            goal = Goal(workspace_id=tenant, title="圖片流程測試", kpi_definition={}, constraints={})
+            session.add(goal)
+            session.flush()
+            strategy = Strategy(workspace_id=tenant, goal_id=goal.id, version=1, content="測試策略")
+            session.add(strategy)
+            session.commit()
+            strategy_id = strategy.id
+
+        response = self.client.post(f"/strategies/{strategy_id}/image-generation-runs", headers=self.headers,
+            json={"prompt": "電子零件插畫", "caption": "工作坊", "image_requirements": "明亮"})
+        self.assertEqual(response.status_code, 202)
+        run_id = response.json()["run_id"]
+        image = b"\x89PNG\r\n\x1a\nsynthetic-image"
+        provider_response = MagicMock()
+        provider_response.json.return_value = {"candidates": [{"content": {"parts": [{"inlineData": {
+            "mimeType": "image/png", "data": base64.b64encode(image).decode()}}]}}]}
+        with patch("app.image_generation.httpx.post", return_value=provider_response), \
+             patch("app.image_generation._r2_client") as storage, \
+             patch.object(settings, "google_api_key", SecretStr("test")), \
+             patch.object(type(settings), "r2_enabled", True), \
+             patch.object(settings, "r2_bucket_name", "test"), \
+             patch.object(settings, "r2_public_base_url", "https://media.example.test"):
+            self.assertEqual(process_one_run(run_id), run_id)
+            storage.return_value.put_object.assert_called_once()
+        result = self.client.get(f"/agent/runs/{run_id}", headers=self.headers).json()
+        self.assertEqual(result["status"], "COMPLETED")
+        with SessionLocal() as session:
+            asset = session.query(MediaAsset).filter_by(public_url=result["output_payload"]["image_url"]).one()
+            self.assertEqual(asset.status, "READY")
+            self.assertEqual(asset.workspace_id, tenant)
+
     def test_evaluation_followup_retry_and_refresh(self):
         from datetime import datetime, timezone
         from app import agent_worker

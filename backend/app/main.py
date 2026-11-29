@@ -24,6 +24,7 @@ from .retry import read_with_retry
 from .schemas import AgentRunCreate, AgentRunRead, ApprovedScheduleUpdate, ContentDraftAssistantRequest, ContentDraftAssistantResponse, ContentDraftCreate, ContentDraftGenerateRequest, ContentDraftRead, ExecutionRead, GoalCreate, GoalRead, StrategyCreate, StrategyRead, MediaUploadPresignRequest, MediaUploadPresignRead, UploadedMediaRead
 from .services.media_storage import cleanup_expired_media_assets, complete_direct_upload, create_direct_upload, upload_media_via_proxy
 from .form_bindings import bind_form_source, list_form_sources
+from .schemas import ImageGenerationRequest
 from .schemas import FormBindingCreate
 from .schemas import FormSourceCreate, FormSourceUpdate
 from .form_sources import create_source, source_read, sync_registered_source
@@ -475,6 +476,20 @@ def queue_content_draft(strategy_id: int, data: ContentDraftGenerateRequest, db:
         scheduled_at=data.scheduled_at,
         schedule_requested=data.schedule_requested,
     )
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@app.post("/strategies/{strategy_id}/image-generation-runs", response_model=AgentRunRead, status_code=202)
+def queue_image_generation(strategy_id: int, data: ImageGenerationRequest, db: DB, tenant: Tenant):
+    strategy = scoped(db, Strategy, strategy_id, tenant)
+    row = AgentRun(
+        workspace_id=tenant, goal_id=strategy.goal_id, run_id=str(uuid.uuid4()), status="PENDING",
+        input_payload={"job_type": "IMAGE_GENERATION", "strategy_id": strategy.id, **data.model_dump()},
+        agent_provider="gemini", agent_model=settings.image_generation_model,
+    )
+    db.add(row)
     db.commit()
     db.refresh(row)
     return row
