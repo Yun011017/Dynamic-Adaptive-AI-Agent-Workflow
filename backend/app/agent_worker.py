@@ -6,6 +6,7 @@ only PENDING records, so multiple workers can poll the same Neon database.
 import argparse
 import json
 import time
+import httpx
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
@@ -282,7 +283,10 @@ def process_one_run(run_id: str | None = None) -> str | None:
         checkpoint(db, row, "RUNNING", {"input": payload, "attempt": row.attempts})
         form_sync = None
         try:
-            if payload.get("job_type") == "CONTENT_DRAFT":
+            if payload.get("job_type") == "IMAGE_GENERATION":
+                from .image_generation import generate_image_for_run
+                output = generate_image_for_run(db, row)
+            elif payload.get("job_type") == "CONTENT_DRAFT":
                 output = create_generated_content_draft(db, row)
                 form_sync = None
             else:
@@ -325,11 +329,15 @@ def process_one_run(run_id: str | None = None) -> str | None:
                 }
             row.output_payload = output
             row.status = "COMPLETED"
-        except Exception:
+        except Exception as exc:
             db.rollback()
             row.status = "FAILED"
-            row.error_code = "AGENT_RUN_FAILED"
-            row.error_message = "Agent run could not be completed"
+            if payload.get("job_type") == "IMAGE_GENERATION" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                row.error_code = "IMAGE_QUOTA_EXCEEDED"
+                row.error_message = "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。"
+            else:
+                row.error_code = "AGENT_RUN_FAILED"
+                row.error_message = "Agent run could not be completed"
         row.finished_at = datetime.now(timezone.utc)
         db.commit()
         checkpoint(db, row, row.status, {
