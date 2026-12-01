@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
@@ -262,7 +263,7 @@ class PlatformTests(unittest.TestCase):
     def test_09_repeated_migrate(self):
         command.upgrade(self.config,"head")
         with engine.connect() as c:
-            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar_one(),"0014")
+            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar_one(), ScriptDirectory.from_config(self.config).get_current_head())
 
     def test_10_agent_run_is_saved_and_scoped(self):
         goal = self.client.post("/goals", headers=self.headers, json={"title": "Improve workshop registrations"}).json()
