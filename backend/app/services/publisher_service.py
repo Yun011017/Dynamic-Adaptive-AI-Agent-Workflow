@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import ExecutionAction, ApprovalRequest
 from app.services.approval_service import ApprovalService
-
+from datetime import datetime, timezone
 
 class InstagramPublisherService:
     @staticmethod
@@ -156,6 +156,7 @@ class InstagramPublisherService:
                 external_id = pub_data["id"]
                 action.external_id = external_id
                 action.status = "SUCCEEDED"
+                action.published_at = datetime.now(timezone.utc)
                 db.commit()
                 return external_id
 
