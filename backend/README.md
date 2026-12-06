@@ -8,6 +8,10 @@
 
 #### 在介面新增多活動表單
 
+新建立的表單不需設定人工／AI。報名回覆保留未分類，選擇表單即可綁定 Execution；migration `0016` 支援此流程。以下人工／AI 分組設定僅用於相容既有來源。
+
+介面現已支援「自動建立表單」：輸入表單名稱，即可建立預設包含「姓名」與「是否為社員」兩道必填題的 Google Form，並連結管理員固定設定的試算表。首次需部署 [Google Apps Script 產生服務](google_apps_script/README.md)、設定 `GOOGLE_FORMS_FACTORY_URL` 與 `GOOGLE_FORMS_FACTORY_SECRET`，並套用 migration `0016`。介面只提供自動建立表單，既有來源資料保留。
+
 Migration `0014` 新增 `form_sources`。在「內容提案」選擇策略後，於「報名表單綁定 → 新增表單」填寫名稱、Apps Script `/exec` 部署網址及試算表時區（預設 `Asia/Taipei`）。表單會自動歸屬目前策略的 Goal，即使尚無 Execution 也可先新增。新增不會呼叫 Google；儲存後按「同步回覆」讀取並匯入，再選擇人工／AI 來源綁定 Execution。Google 表單填寫網址、Sheets 編輯網址不是資料端點，不能直接填入。
 
 API：`GET/POST /form-source-configs` 列出／建立來源；`PATCH /form-source-configs/{id}` 接收 `{"enabled":false}` 以停用同步；`POST /form-source-configs/{id}/sync` 同步單一來源並回傳 read/inserted/skipped。清單與新增結果不回傳 Apps Script 網址（可能含存取金鑰），也不回傳個資。來源名稱、活動與時區以外的來源識別會自動產生；同一工作區的同一網址不可重複新增。來源的活動與網址建立後固定，避免歷史回覆被錯置。

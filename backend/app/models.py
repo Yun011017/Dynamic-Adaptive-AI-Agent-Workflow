@@ -168,6 +168,7 @@ class FormSource(TenantRow, Base):
     name: Mapped[str] = mapped_column(String(255))
     goal_id: Mapped[int] = mapped_column(BigInteger)
     apps_script_url: Mapped[str] = mapped_column(String(2048))
+    generated_form: Mapped[dict | None] = mapped_column(JSON)
     timezone: Mapped[str] = mapped_column(String(64))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     __table_args__ = (
@@ -185,7 +186,7 @@ class FormExecutionBinding(TenantRow, Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "source_id", "copy_source", name="uq_form_execution_binding_source"),
         ForeignKeyConstraint(["workspace_id", "execution_id"], ["executions.workspace_id", "executions.id"], name="fk_form_binding_execution"),
-        CheckConstraint("copy_source IN ('人工','ai')", name="ck_form_binding_copy_source"),
+        CheckConstraint("copy_source IN ('人工','ai','general')", name="ck_form_binding_copy_source"),
     )
 
 

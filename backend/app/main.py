@@ -27,6 +27,8 @@ from .schemas import FormSourceCreate, FormSourceUpdate
 from .form_sources import create_source, source_read, sync_registered_source
 from .models import FormSource
 from .form_sync import FormSyncError
+from .form_factory import generate_form
+from .schemas import FormGenerateRequest
 
 app = FastAPI(title="Dynamic Adaptive AI Agent Workflow", version="0.2.0")
 evaluation_graph = build_evaluation_graph()
@@ -226,6 +228,13 @@ def get_form_source_configs(db: DB, tenant: Tenant):
 def add_form_source(data: FormSourceCreate, db: DB, tenant: Tenant):
     row = create_source(db, tenant, data)
     result = source_read(row)
+    db.commit()
+    return result
+
+
+@app.post('/form-source-configs/generate', status_code=201)
+def generate_form_source(data: FormGenerateRequest, db: DB, tenant: Tenant):
+    result = generate_form(db, tenant, data)
     db.commit()
     return result
 

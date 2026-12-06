@@ -122,7 +122,7 @@ def save_responses(db, responses, *, workspace_slug, source_id, naive_timezone=N
         if 'copy_source:unknown_value' in fields['normalization_errors']:
             raise FormSyncError('Unknown registration copy source')
         fallback = settings.google_forms_execution_map.get(fields['copy_source']) if use_legacy_mapping else None
-        execution_id = bindings.get(fields['copy_source'], fallback)
+        execution_id = bindings.get(fields['copy_source'] or 'general', fallback)
         if execution_id is not None and execution_id not in checked_executions:
             if type(execution_id) is not int or execution_id <= 0:
                 raise FormSyncError('Invalid configured registration execution')

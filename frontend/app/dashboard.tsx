@@ -1617,6 +1617,12 @@ export default function Dashboard() {
         {selectedStrategy ? (
           <>
             <FormBindingPanel key={selectedStrategy} strategyId={selectedStrategy} goalId={selectedStrategyRecord?.goal_id || 0} apiBase={normal()} apiKey={key}
+              onInsertFormLink={(url) => setDraftForm((current) => ({
+                ...current,
+                caption: current.caption.includes(url)
+                  ? current.caption
+                  : [current.caption.trim(), `報名連結：${url}`].filter(Boolean).join("\n\n"),
+              }))}
               executionLabels={Object.fromEntries(drafts.map((draft) => [draft.execution_id, draft.payload.title || `內容提案 #${draft.id}`]))} />
             <div className="mt-6 grid gap-6 lg:grid-cols-[1.05fr_.95fr]">
               <form

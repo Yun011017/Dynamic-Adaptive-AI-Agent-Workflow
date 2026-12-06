@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from .agent_runner import run_agent
 from .content_drafts import create_content_draft
@@ -267,6 +268,43 @@ def create_generated_content_draft(db: Session, row: AgentRun) -> dict:
     }
 
 
+def agent_failure(exc, _depth=0):
+    """Return actionable diagnostics without provider messages or request contents."""
+    if isinstance(exc, SQLAlchemyError):
+        return 'AGENT_DATABASE_FAILED', 'Agent 無法讀寫資料庫，請檢查連線與 migration。'
+    if isinstance(exc, TimeoutError) or 'timeout' in type(exc).__name__.lower():
+        return 'AGENT_TIMEOUT', '模型請求逾時，請稍後重試。'
+    status = getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
+    if status is None:
+        status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    diagnostics = {
+        400: ('AGENT_MODEL_REQUEST_INVALID', '模型拒絕請求格式，請檢查模型與工具呼叫設定。'),
+        401: ('AGENT_PROVIDER_AUTH_FAILED', '模型 API 金鑰無效，請檢查 worker 的金鑰設定。'),
+        403: ('AGENT_PROVIDER_FORBIDDEN', '模型存取被拒絕，請檢查 worker 的 API 金鑰與模型權限。'),
+        404: ('AGENT_MODEL_NOT_FOUND', 'worker 無法存取指定模型，請確認模型名稱與權限。'),
+        429: ('AGENT_PROVIDER_RATE_LIMITED', '模型請求受到速率或配額限制，請檢查用量與帳務後重試。'),
+        500: ('AGENT_PROVIDER_UNAVAILABLE', '模型服務暫時發生錯誤，請稍後重試。'),
+        502: ('AGENT_PROVIDER_UNAVAILABLE', '模型服務暫時無法使用，請稍後重試。'),
+        503: ('AGENT_PROVIDER_UNAVAILABLE', '模型服務暫時無法使用，請稍後重試。'),
+        504: ('AGENT_TIMEOUT', '模型請求逾時，請稍後重試。'),
+    }
+    try:
+        if int(status) in diagnostics:
+            return diagnostics[int(status)]
+    except (ValueError, TypeError):
+        pass
+    if isinstance(exc, RuntimeError):
+        message = str(exc)
+        if message.endswith('_API_KEY is not configured for the worker'):
+            return 'AGENT_PROVIDER_NOT_CONFIGURED', '執行工作的 worker 尚未設定模型 API 金鑰。'
+        if message == 'Agent completed without reading the required form-summary tool':
+            return 'AGENT_REQUIRED_TOOL_NOT_USED', '模型未讀取必要的表單摘要工具，請重試或更換模型。'
+    cause = getattr(exc, '__cause__', None)
+    if cause is not None and cause is not exc and _depth < 4:
+        return agent_failure(cause, _depth + 1)
+    return 'AGENT_RUN_FAILED', 'Agent run could not be completed'
+
+
 def process_one_run(run_id: str | None = None) -> str | None:
     """Process one queued run, optionally by run_id, and return its run_id."""
     with SessionLocal() as db:
@@ -276,6 +314,7 @@ def process_one_run(run_id: str | None = None) -> str | None:
         payload = row.input_payload
         workspace_id, provider, model_name = row.workspace_id, row.agent_provider, row.agent_model
         checkpoint(db, row, "RUNNING", {"input": payload, "attempt": row.attempts})
+        form_sync = None
         try:
             if payload.get("job_type") == "CONTENT_DRAFT":
                 output = create_generated_content_draft(db, row)
@@ -320,11 +359,10 @@ def process_one_run(run_id: str | None = None) -> str | None:
                 }
             row.output_payload = output
             row.status = "COMPLETED"
-        except Exception:
+        except Exception as exc:
             db.rollback()
             row.status = "FAILED"
-            row.error_code = "AGENT_RUN_FAILED"
-            row.error_message = "Agent run could not be completed"
+            row.error_code, row.error_message = agent_failure(exc)
         row.finished_at = datetime.now(timezone.utc)
         db.commit()
         checkpoint(db, row, row.status, {

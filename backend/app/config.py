@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     media_upload_ttl_hours: int = Field(default=24, ge=1, le=168)
     cron_secret: SecretStr | None = None
     google_forms_apps_script_url: str = ""
+    google_forms_factory_url: str = ""
+    google_forms_factory_secret: SecretStr | None = None
+    form_llm_provider: Literal['gemini', 'openai', 'claude'] = 'gemini'
+    form_llm_model: str = 'gemini-3.5-flash-lite'
     google_forms_source_id: str = "connection-test"
     google_forms_member_column: str = "是否是社員"
     google_forms_attendance_column: str = "是否要參加"

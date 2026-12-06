@@ -154,6 +154,14 @@ cd backend
 
 前端只會呼叫 FastAPI，不會直接連 Neon。開發用 API key 只存於目前瀏覽器分頁，關閉分頁後即清除。
 
+## 自動建立報名表單
+
+建立時由 LLM 根據活動與策略產生表單說明及額外問題，保留「姓名」「是否為社員」兩道必填題。預設使用後端 `GOOGLE_API_KEY`，模型可由 `FORM_LLM_PROVIDER`／`FORM_LLM_MODEL` 設定。建立後可查看說明與題目，填寫連結會自動加入貼文編輯區。
+
+「內容提案 → 報名表單建立與綁定」支援自動產生 Google Form，預設兩道必填題「姓名」與「是否為社員」（是／否），並將回覆連結至 Apps Script 的 SPREADSHEET_ID 固定指定的 Google 試算表。建立後可直接開啟填寫連結，再綁定本活動的執行紀錄。
+
+首次使用需部署 [Google Apps Script 產生服務](backend/google_apps_script/README.md)、設定後端 `GOOGLE_FORMS_FACTORY_URL` 與 `GOOGLE_FORMS_FACTORY_SECRET`，並套用 migration `0016`。介面只提供自動建立表單，既有來源資料保留。
+
 ## 部署
 
 後端 FastAPI 已部署於 Vercel：

@@ -91,13 +91,30 @@ class FormSourceCreate(BaseModel):
         return value
 
 
+class FormGenerateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=255)
+    goal_id: int = Field(gt=0)
+    strategy_id: int | None = Field(default=None, gt=0)
+    request_id: str
+
+    _clean_name = field_validator('name')(FormSourceCreate.clean_name.__func__)
+
+    @field_validator('request_id')
+    @classmethod
+    def valid_request_id(cls, value):
+        from uuid import UUID
+        return str(UUID(value))
+
+
+
 class FormSourceUpdate(BaseModel):
     enabled: bool
 
 
 class FormBindingCreate(BaseModel):
     source_id: str = Field(min_length=1, max_length=255)
-    copy_source: Literal['人工', 'ai']
+    copy_source: Literal['人工', 'ai', 'general'] = 'general'
 
     @field_validator('source_id')
     @classmethod

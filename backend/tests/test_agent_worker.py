@@ -61,6 +61,23 @@ class AgentWorkerTests(unittest.TestCase):
         self.assertEqual(row.status, 'FAILED')
         self.assertIsNone(row.output_payload)
 
+    def test_provider_failure_is_actionable_without_exposing_response(self):
+        error = RuntimeError('private request payload and API key')
+        error.status_code = 429
+        row, _ = self.process(agent_error=error)
+        self.assertEqual(row.error_code, 'AGENT_PROVIDER_RATE_LIMITED')
+        self.assertNotIn('private', row.error_message)
+        wrapped = RuntimeError('private wrapper')
+        wrapped.__cause__ = error
+        self.assertEqual(self.worker.agent_failure(wrapped)[0], 'AGENT_PROVIDER_RATE_LIMITED')
+
+    def test_missing_tool_and_timeout_have_specific_errors(self):
+        for error, code in [(RuntimeError('Agent completed without reading the required form-summary tool'),
+                             'AGENT_REQUIRED_TOOL_NOT_USED'), (TimeoutError('private URL'), 'AGENT_TIMEOUT')]:
+            row, _ = self.process(agent_error=error)
+            self.assertEqual(row.error_code, code)
+            self.assertNotIn('private', row.error_message)
+
     def test_no_queued_work_does_not_poll_forms(self):
         with patch.object(self.worker, 'SessionLocal'), patch.object(self.worker, 'claim_next_run', return_value=None), patch.object(self.worker, 'sync_once') as sync:
             self.assertIsNone(self.worker.process_one_run())

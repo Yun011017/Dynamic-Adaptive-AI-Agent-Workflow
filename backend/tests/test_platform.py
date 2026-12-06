@@ -367,6 +367,64 @@ class PlatformTests(unittest.TestCase):
             self.assertEqual(self.client.post(path, headers=self.headers, json=binding).status_code, 404)
             self.assertNotIn('ui-form-source', self.client.get('/form-sources', headers=self.headers).text)
 
+    def test_generated_form_creation_binding_and_sync(self):
+        from app.models import FormResponse
+        with SessionLocal.begin() as db:
+            tenant = db.query(Workspace).filter_by(slug='development').one().id
+            goal = Goal(workspace_id=tenant, title='Generated form activity')
+            db.add(goal)
+            db.flush()
+            strategy = Strategy(workspace_id=tenant, goal_id=goal.id, version=1, content='Form test')
+            db.add(strategy)
+            db.flush()
+            execution = Execution(workspace_id=tenant, strategy_id=strategy.id)
+            db.add(execution)
+            db.flush()
+            goal_id, execution_id = goal.id, execution.id
+        metadata = dict(form_url='https://docs.google.com/forms/d/e/example/viewform',
+                        form_edit_url='https://docs.google.com/forms/d/example/edit',
+                        spreadsheet_url='https://docs.google.com/spreadsheets/d/' + 'a' * 30 + '/edit',
+                        spreadsheet_id='a' * 30)
+        payload = dict(name='Generated registration', goal_id=goal_id,
+                       request_id='12345678-1234-4234-8234-123456789abc')
+        path = '/form-source-configs/generate'
+        with patch('app.form_factory.call_factory', return_value=(metadata,
+                'https://script.google.com/macros/s/test/exec?token=private-sync-token')) as factory, \
+             patch('app.form_factory.generate_form_spec', return_value={}):
+            self.assertEqual(self.client.post(path, json=payload).status_code, 401)
+            self.assertEqual(self.client.post(path, headers=self.headers,
+                                             json={**payload, 'goal_id': 99999999}).status_code, 404)
+            factory.assert_not_called()
+            created = self.client.post(path, headers=self.headers, json=payload)
+            self.assertEqual(created.status_code, 201, created.text)
+            source = created.json()
+            self.assertEqual(source['generated_form'], metadata)
+            self.assertNotIn('private-sync-token', created.text)
+            self.assertEqual(self.client.post(path, headers=self.headers, json=payload).json()['id'], source['id'])
+            factory.assert_called_once()
+            self.assertEqual(self.client.post(path, headers=self.headers,
+                                             json={**payload, 'copy_source': '人工'}).status_code, 422)
+        listed = self.client.get('/form-sources', headers=self.headers).json()
+        self.assertEqual([item['copy_source'] for item in listed if item['source_id'] == source['source_id']], ['general'])
+        bind_path = f'/executions/{execution_id}/form-bindings'
+        self.assertEqual(self.client.post(bind_path, headers=self.headers,
+            json=dict(source_id=source['source_id'], copy_source='人工')).status_code, 409)
+        self.assertEqual(self.client.post(bind_path, headers=self.headers,
+            json=dict(source_id=source['source_id'])).status_code, 200)
+        responses = [['姓名', '是否是社員', '時間戳記'], ['測試', '是', '2026-12-06T10:00:00Z']]
+        with patch('app.form_sync.fetch_table', return_value=responses):
+            sync_path = f"/form-source-configs/{source['id']}/sync"
+            first = self.client.post(sync_path, headers=self.headers)
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertEqual(first.json()['inserted'], 1)
+            self.assertEqual(self.client.post(sync_path, headers=self.headers).json()['inserted'], 0)
+        with SessionLocal() as db:
+            row = db.query(FormResponse).filter_by(source_id=source['source_id']).one()
+            self.assertEqual(row.execution_id, execution_id)
+            self.assertIsNone(row.copy_source)
+            self.assertTrue(row.is_member)
+            self.assertEqual(row.respondent_name, '測試')
+
     def test_z_registered_form_sources_are_activity_scoped(self):
         from app.models import FormResponse, FormSource
         from app.form_summary import get_form_summary

@@ -10,7 +10,7 @@ from .models import Execution, FormExecutionBinding, FormResponse, FormSource, G
 
 def source_read(row):
     return dict(id=row.id, source_id=row.source_id, name=row.name, goal_id=row.goal_id,
-                timezone=row.timezone, enabled=row.enabled)
+                timezone=row.timezone, enabled=row.enabled, generated_form=row.generated_form)
 
 
 def activity_source_ids(db, workspace_id, goal_id=None):
