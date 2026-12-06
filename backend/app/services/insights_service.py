@@ -36,12 +36,17 @@ class InstagramInsightsService:
             likes = media_data.get("like_count")
             comments = media_data.get("comments_count")
 
-            # 2. 依貼文類型向 Insights API 查詢對應指標
             if media_type == "VIDEO":
-                candidate_metrics = ["reach,views,saved,shares,total_interactions", "reach,saved,shares,total_interactions"]
+                candidate_metrics = [
+                    "reach,views,saved,shares,total_interactions",
+                    "reach,saved,shares,total_interactions",
+                ]
             else:
-                # IMAGE 或 CAROUSEL_ALBUM 優先嘗試完整互動指標，若不支援則降級為 reach,saved
-                candidate_metrics = ["reach,saved,shares,total_interactions", "reach,saved"]
+                candidate_metrics = [
+                    "reach,views,saved,shares,total_interactions",
+                    "reach,saved,shares,total_interactions",
+                    "reach,saved",
+                ]
 
             ins_data = {}
             last_err = None

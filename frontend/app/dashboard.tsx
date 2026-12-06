@@ -2676,6 +2676,9 @@ export default function Dashboard() {
                               </div>
                               <div className="mt-1 grid grid-cols-3 gap-1 font-medium">
                                 <span>觸及：{latestObs.reach ?? "尚無資料"}</span>
+                                {latestObs.views != null && (
+                                  <span>觀看：{latestObs.views}</span>
+                                )}
                                 <span>按讚：{latestObs.likes ?? "尚無資料"}</span>
                                 <span>留言：{latestObs.comments ?? "尚無資料"}</span>
                                 <span>分享：{latestObs.shares ?? "尚無資料"}</span>
