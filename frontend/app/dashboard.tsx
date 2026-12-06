@@ -96,6 +96,19 @@ type ContentDraft = {
     };
   };
 };
+type DraftAssistantSuggestion = {
+  title: string;
+  caption: string;
+  hashtags: string[];
+  image_requirements: string[];
+  video_requirements: string[];
+};
+type DraftAssistantMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  suggestion?: DraftAssistantSuggestion;
+};
 type ApprovalItem = {
   id: number;
   action_id: number;
@@ -110,7 +123,7 @@ type ApprovalItem = {
 function Pill({ status }) {
   return (
     <span
-      className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${colors[status] || "bg-stone-100"}`}
+      className={`inline-flex shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${colors[status] || "bg-stone-100"}`}
     >
       {labels[status] || status}
     </span>
@@ -122,6 +135,41 @@ function formatTaipeiTime(value?: string | null) {
   return new Date(value).toLocaleString("zh-TW", {
     timeZone: "Asia/Taipei",
   });
+}
+
+function InlineTextDiff({ before, after }: { before: string; after: string }) {
+  const oldText = Array.from(before);
+  const newText = Array.from(after);
+  let prefixLength = 0;
+  while (
+    prefixLength < oldText.length &&
+    prefixLength < newText.length &&
+    oldText[prefixLength] === newText[prefixLength]
+  ) {
+    prefixLength += 1;
+  }
+  let oldSuffix = oldText.length;
+  let newSuffix = newText.length;
+  while (
+    oldSuffix > prefixLength &&
+    newSuffix > prefixLength &&
+    oldText[oldSuffix - 1] === newText[newSuffix - 1]
+  ) {
+    oldSuffix -= 1;
+    newSuffix -= 1;
+  }
+  const unchangedStart = oldText.slice(0, prefixLength).join("");
+  const removed = oldText.slice(prefixLength, oldSuffix).join("");
+  const added = newText.slice(prefixLength, newSuffix).join("");
+  const unchangedEnd = oldText.slice(oldSuffix).join("");
+  return (
+    <p className="mb-0 mt-2 break-all whitespace-pre-wrap text-maker-ink">
+      {unchangedStart}
+      {removed && <del className="bg-red-100 text-red-800 decoration-red-600">{removed}</del>}
+      {added && <ins className="bg-emerald-100 text-emerald-800 no-underline">{added}</ins>}
+      {unchangedEnd}
+    </p>
+  );
 }
 
 function Field({ label, children }) {
@@ -356,9 +404,15 @@ export default function Dashboard() {
   const [goals, setGoals] = useState<Goal[]>([]);
   const [drafts, setDrafts] = useState<ContentDraft[]>([]);
   const [scheduledDrafts, setScheduledDrafts] = useState<ContentDraft[]>([]);
+  const [publicationDrafts, setPublicationDrafts] = useState<ContentDraft[]>([]);
   const [selectedStrategy, setSelectedStrategy] = useState<number | null>(null);
   const [draftForm, setDraftForm] = useState(blankDraft);
   const [editingDraft, setEditingDraft] = useState<ContentDraft | null>(null);
+  const [assistantMessages, setAssistantMessages] = useState<DraftAssistantMessage[]>([]);
+  const [assistantInput, setAssistantInput] = useState("");
+  const [assistantSending, setAssistantSending] = useState(false);
+  const [assistantError, setAssistantError] = useState("");
+  const [assistantUndoForms, setAssistantUndoForms] = useState<typeof blankDraft[]>([]);
   const [draftSaving, setDraftSaving] = useState(false);
   const [scheduleUpdatingId, setScheduleUpdatingId] = useState<number | null>(null);
   const [mediaUploading, setMediaUploading] = useState<"image" | "video" | null>(null);
@@ -376,6 +430,13 @@ export default function Dashboard() {
     null,
   );
   const [draftGenerating, setDraftGenerating] = useState(false);
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [imageSubmitting, setImageSubmitting] = useState(false);
+  const imageContextRef = useRef("");
+  imageContextRef.current = `${selectedStrategy}:${editingDraft?.id ?? "new"}`;
+  const [imageRun, setImageRun] = useState<{ id: string; strategy: number; draft: number | null } | null>(null);
+  const [imageCandidate, setImageCandidate] = useState<string | null>(null);
+  const [imageError, setImageError] = useState("");
   const [reviewSubmittingId, setReviewSubmittingId] = useState<number | null>(
     null,
   );
@@ -391,7 +452,21 @@ export default function Dashboard() {
   const [connection, setConnection] = useState(false);
   const resultRef = useRef(null);
   const finished = useRef(new Set());
+  const assistantConversationRef = useRef<HTMLDivElement | null>(null);
+  const suggestionChangesRef = useRef<HTMLDivElement | null>(null);
   const normal = () => base.trim().replace(/\/$/, "");
+  useEffect(() => {
+    const panel = assistantConversationRef.current;
+    if (panel) {
+      panel.scrollTo({ top: panel.scrollHeight, behavior: "smooth" });
+    }
+  }, [assistantMessages]);
+  useEffect(() => {
+    const panel = suggestionChangesRef.current;
+    if (panel) {
+      panel.scrollTo({ top: panel.scrollHeight, behavior: "smooth" });
+    }
+  }, [assistantMessages]);
   const call = async (path, options = {}) => {
     if (!key) throw new Error("請先設定 Development API key。");
     const response = await fetch(`${normal()}${path}`, {
@@ -456,6 +531,16 @@ export default function Dashboard() {
     });
     setScheduledDrafts(scheduled);
   };
+  const loadPublicationHistory = async () => {
+    if (!key) {
+      setPublicationDrafts([]);
+      return;
+    }
+    const published = (await call(
+      "/content-drafts/publication-history",
+    )) as ContentDraft[];
+    setPublicationDrafts(published);
+  };
   const refreshDrafts = async (showFeedback = false) => {
     if (!selectedStrategy) return;
     setDraftRefreshing(true);
@@ -514,6 +599,23 @@ export default function Dashboard() {
     return () => clearInterval(timer);
   }, [runs, key, base]);
   useEffect(() => {
+    setImageRun(null);
+    setImageCandidate(null);
+    setImageError("");
+  }, [selectedStrategy, editingDraft?.id]);
+  useEffect(() => {
+    if (!imageRun) return;
+    const run = runs.find((item) => item.run_id === imageRun.id);
+    if (run?.status === "COMPLETED") {
+      if (run.output_payload?.image_url) setImageCandidate(run.output_payload.image_url);
+      else setImageError("圖片工作完成，但沒有收到圖片，請重試。");
+      setImageRun(null);
+    } else if (run?.status === "FAILED") {
+      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
+      setImageRun(null);
+    }
+  }, [runs, imageRun]);
+  useEffect(() => {
     if (!key || !selectedStrategy) {
       setDrafts([]);
       return;
@@ -522,6 +624,9 @@ export default function Dashboard() {
   }, [selectedStrategy, key, base]);
   useEffect(() => {
     loadScheduledDrafts().catch(() => setScheduledDrafts([]));
+  }, [key, base]);
+  useEffect(() => {
+    loadPublicationHistory().catch(() => setPublicationDrafts([]));
   }, [key, base]);
   useEffect(() => {
     if (!feedback) return;
@@ -953,6 +1058,38 @@ export default function Dashboard() {
       setMediaUploading(null);
     }
   }
+  async function generateImage() {
+    if (!selectedStrategy || !imagePrompt.trim()) {
+      setImageError("請先選擇 Strategy 並輸入圖片方向。");
+      return;
+    }
+    setImageError("");
+    setImageSubmitting(true);
+    const context = imageContextRef.current;
+    try {
+      const strategy = selectedStrategy;
+      const draft = editingDraft?.id ?? null;
+      const run = await call(`/strategies/${strategy}/image-generation-runs`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: imagePrompt, caption: draftForm.caption, image_requirements: draftForm.imageRequirement }),
+      });
+      if (context !== imageContextRef.current) return;
+      setImageCandidate(null);
+      setImageRun({ id: run.run_id, strategy, draft });
+      setRuns((all) => [run, ...all]);
+    } catch (cause) {
+      if (context === imageContextRef.current) setImageError(cause instanceof Error ? cause.message : "無法建立圖片生成工作。");
+    } finally {
+      setImageSubmitting(false);
+    }
+  }
+  function useGeneratedImage() {
+    if (!imageCandidate) return;
+    if (draftForm.postFormat === "image" && draftForm.imageUrls.trim() && !window.confirm("目前已有圖片，確定替換為這張生成圖片嗎？")) return;
+    setDraftForm((current) => ({ ...current, imageUrls: current.postFormat === "image" ? imageCandidate : [current.imageUrls.trim(), imageCandidate].filter(Boolean).join("\n") }));
+    setImageCandidate(null);
+    setFeedback("圖片已加入草稿，請儲存內容提案。");
+  }
   async function generateDraft() {
     if (!selectedStrategy) return setError("請先選擇一筆 Strategy。");
     setDraftGenerating(true);
@@ -989,6 +1126,80 @@ export default function Dashboard() {
       );
     }
   }
+  async function askDraftAssistant() {
+    if (!editingDraft) {
+      setAssistantError("請先從上方內容提案選擇一則貼文。");
+      return;
+    }
+    const message = assistantInput.trim();
+    if (!message) {
+      setAssistantError("請輸入希望 Agent 如何修改貼文。");
+      return;
+    }
+    if (editingDraft.status === "SUCCEEDED" || editingDraft.status === "EXECUTING") {
+      setAssistantError("此貼文已發布或正在發布，只能查看，不能再建立修改建議。");
+      return;
+    }
+    const userMessage: DraftAssistantMessage = {
+      id: `user-${Date.now()}`,
+      role: "user",
+      text: message,
+    };
+    setAssistantMessages((messages) => [...messages, userMessage]);
+    setAssistantInput("");
+    setAssistantSending(true);
+    setAssistantError("");
+    try {
+      const result = (await call(`/content-drafts/${editingDraft.id}/assistant`, {
+        method: "POST",
+        body: JSON.stringify({
+          message,
+          current_content: {
+            title: draftForm.title,
+            caption: draftForm.caption,
+            hashtags: draftForm.hashtags.split(/[\s,，]+/).filter(Boolean),
+            image_requirements: draftForm.imageRequirement.split("\n").filter((value) => value.trim()),
+            video_requirements: draftForm.videoRequirement.split("\n").filter((value) => value.trim()),
+          },
+        }),
+      })) as { reply: string; suggestion: DraftAssistantSuggestion };
+      setAssistantMessages((messages) => [
+        ...messages,
+        {
+          id: `assistant-${Date.now()}`,
+          role: "assistant",
+          text: result.reply,
+          suggestion: result.suggestion,
+        },
+      ]);
+    } catch (cause) {
+      setAssistantError(cause instanceof Error ? cause.message : "Agent 暫時無法編修貼文。");
+    } finally {
+      setAssistantSending(false);
+    }
+  }
+  function applyAssistantSuggestion(suggestion: DraftAssistantSuggestion) {
+    setAssistantUndoForms((history) => [...history, draftForm]);
+    setDraftForm((form) => ({
+      ...form,
+      title: suggestion.title,
+      caption: suggestion.caption,
+      hashtags: suggestion.hashtags.join(", "),
+      imageRequirement: suggestion.image_requirements.join("\n"),
+      videoRequirement: suggestion.video_requirements.join("\n"),
+    }));
+    setFeedback("Agent 建議已帶回內容提案，你可以繼續手動修改；確認預覽後，按「建立新版本」才會儲存。");
+    document
+      .getElementById("draft-form")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  function undoLastAssistantSuggestion() {
+    const previous = assistantUndoForms.at(-1);
+    if (!previous) return;
+    setDraftForm(previous);
+    setAssistantUndoForms((history) => history.slice(0, -1));
+    setFeedback("已還原套用前的內容提案；你可以繼續修改或再請 Agent 提出建議。");
+  }
   function beginRevision(draft: ContentDraft) {
     // A publishing plan belongs to the proposal across revisions. Older rows
     // may predate that plan, so show the newest saved time rather than making
@@ -1011,6 +1222,10 @@ export default function Dashboard() {
           .slice(0, 16)
       : "";
     setEditingDraft(draft);
+    setAssistantMessages([]);
+    setAssistantInput("");
+    setAssistantError("");
+    setAssistantUndoForms([]);
     setDraftForm({
       title: draft.payload.title || "",
       caption: draft.payload.caption || "",
@@ -1045,7 +1260,7 @@ export default function Dashboard() {
   const current = runs.find((run) => run.run_id === selected);
   const canStartContentProposal = current?.status === "COMPLETED";
   const strategyRuns = runs.filter(
-    (run) => run.input_payload.job_type !== "CONTENT_DRAFT",
+    (run) => !["CONTENT_DRAFT", "IMAGE_GENERATION"].includes(run.input_payload.job_type),
   );
   const legacyStrategyRuns = strategyRuns.filter(
     (run) => run.status === "COMPLETED" && !strategyIdForRun(run),
@@ -1096,10 +1311,40 @@ export default function Dashboard() {
   const activeDrafts = draftsForSelectedStrategy.filter(
     (draft) => draft.status !== "SUPERSEDED",
   );
-  const publicationHistory = draftsForSelectedStrategy
-    .filter((draft) => ["EXECUTING", "SUCCEEDED", "FAILED"].includes(draft.status))
-    .sort((a, b) => b.id - a.id);
+  const publicationHistory = publicationDrafts;
   const isViewingPublishedDraft = editingDraft?.status === "SUCCEEDED";
+  const latestAssistantSuggestion = [...assistantMessages]
+    .reverse()
+    .find((message) => message.suggestion)?.suggestion;
+  const suggestionChanges = latestAssistantSuggestion
+    ? [
+        {
+          label: "提案名稱",
+          before: draftForm.title,
+          after: latestAssistantSuggestion.title,
+        },
+        {
+          label: "Instagram 文案",
+          before: draftForm.caption,
+          after: latestAssistantSuggestion.caption,
+        },
+        {
+          label: "Hashtags",
+          before: draftForm.hashtags,
+          after: latestAssistantSuggestion.hashtags.join(", "),
+        },
+        {
+          label: "圖片素材方向",
+          before: draftForm.imageRequirement,
+          after: latestAssistantSuggestion.image_requirements.join("\n"),
+        },
+        {
+          label: "影片素材方向",
+          before: draftForm.videoRequirement,
+          after: latestAssistantSuggestion.video_requirements.join("\n"),
+        },
+      ].filter((change) => change.before.trim() !== change.after.trim())
+    : [];
   const revisionHistory = editingDraft
     ? drafts
         .filter((draft) => draft.execution_id === editingDraft.execution_id)
@@ -1132,28 +1377,14 @@ export default function Dashboard() {
       ...new Set(videoUrls.filter((url) => url.startsWith("https://"))),
     ];
     const postFormat = draft.payload.post_format || "image";
-    const imageRequirements = draft.payload.image_requirements || [];
-    const videoRequirements = draft.payload.video_requirements || [];
     return [
       !validFutureTime && "未來的發布時間",
-      postFormat === "image" && imageRequirements.length < 1 && "圖片素材需求",
-      postFormat === "image" &&
-        draft.payload.carousel &&
-        imageRequirements.length < 2 &&
-        "至少兩項圖片素材需求",
       postFormat === "image" &&
         uniqueImages.length < (draft.payload.carousel ? 2 : 1) &&
         `${draft.payload.carousel ? "至少兩張" : "一張"}公開 HTTPS 圖片網址`,
-      postFormat === "reel" && videoRequirements.length < 1 && "影音素材需求",
       postFormat === "reel" &&
         uniqueVideos.length !== 1 &&
         "一支公開 HTTPS Reel 影片網址",
-      postFormat === "mixed_carousel" &&
-        imageRequirements.length < 1 &&
-        "圖片素材需求",
-      postFormat === "mixed_carousel" &&
-        videoRequirements.length < 1 &&
-        "影音素材需求",
       postFormat === "mixed_carousel" &&
         uniqueImages.length < 1 &&
         "至少一張公開 HTTPS 圖片網址",
@@ -1268,7 +1499,10 @@ export default function Dashboard() {
         <section className="rounded-2xl border border-maker-line bg-maker-paper p-6 shadow-panel">
           {showForm ? (
             <>
-              <h2 className="mt-0 pb-4 text-xl">新增工作</h2>
+              <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
+                NEW WORK
+              </p>
+              <h2 className="mt-1 pb-4 text-xl">新增工作</h2>
               <form onSubmit={submit} className="space-y-5">
                 <Field label="活動目標 *">
                   <input
@@ -1616,6 +1850,105 @@ export default function Dashboard() {
         </div>
         {selectedStrategy ? (
           <>
+            <section
+              aria-labelledby="strategy-drafts-heading"
+              className="mt-6 rounded-xl border border-maker-line p-5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h3 id="strategy-drafts-heading" className="m-0 text-lg">
+                  此 Strategy 的內容提案
+                </h3>
+                <button
+                  type="button"
+                  disabled={draftRefreshing}
+                  onClick={() => refreshDrafts(true)}
+                  className="rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {draftRefreshing ? "更新中…" : "重新整理"}
+                </button>
+              </div>
+              {activeDrafts.length ? (
+                <ol className="mt-4 grid max-h-[34rem] list-none gap-3 overflow-y-auto p-0 pr-2">
+                  {activeDrafts.map((draft) => (
+                    <li
+                      key={draft.id}
+                      className="rounded-xl border border-maker-line p-4"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => beginRevision(draft)}
+                        className="w-full text-left"
+                      >
+                        <span className="flex flex-wrap items-center justify-between gap-2">
+                          <strong>提案 {proposalVersion(draft)}</strong>
+                          <Pill status={draft.status} />
+                        </span>
+                        <span className="mt-2 block truncate text-sm text-maker-muted">
+                          {draft.payload.title ||
+                            draft.payload.caption ||
+                            "尚無提案內容"}
+                        </span>
+                        <span className="mt-2 block text-sm font-semibold text-maker-blue">
+                          點擊查看與修改 →
+                        </span>
+                      </button>
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {draft.status === "DRAFT" &&
+                          (() => {
+                            const missing = reviewRequirements(draft);
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    missing.length > 0 ||
+                                    reviewSubmittingId === draft.id
+                                  }
+                                  onClick={() => submitForReview(draft.id)}
+                                  className="rounded-lg bg-maker-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#244e83] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {reviewSubmittingId === draft.id
+                                    ? "送審中…"
+                                    : "送交人工審核"}
+                                </button>
+                                {missing.length > 0 && (
+                                  <span className="text-xs text-maker-muted">
+                                    送交人工審核前需要完成：
+                                    {missing.join("、")}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
+                        {draft.status === "SUCCEEDED" && (
+                          <span className="font-mono text-xs font-semibold text-emerald-700">
+                            ✓ 已成功發布 (ID: {draft.external_id})
+                          </span>
+                        )}
+                        {draft.status === "FAILED" && (
+                          <>
+                            <span className="text-xs font-semibold text-red-700">
+                              原因：{draft.payload.publish_result?.message || "此舊紀錄尚未保存失敗原因。"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => beginRevision(draft)}
+                              className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                            >
+                              以此失敗版本建立新版本
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="py-12 text-center text-maker-muted">
+                  尚未建立內容提案。
+                </p>
+              )}
+            </section>
             <FormBindingPanel key={selectedStrategy} strategyId={selectedStrategy} goalId={selectedStrategyRecord?.goal_id || 0} apiBase={normal()} apiKey={key}
               onInsertFormLink={(url) => setDraftForm((current) => ({
                 ...current,
@@ -1634,13 +1967,18 @@ export default function Dashboard() {
                 className="space-y-4 rounded-xl border border-maker-line p-5"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <h3 className="m-0 text-lg">
-                    {isViewingPublishedDraft
-                      ? `查看已發布提案 ${proposalVersion(editingDraft!)}`
-                      : editingDraft
-                      ? `修改內容提案 ${proposalVersion(editingDraft)}`
-                      : "新增內容提案"}
-                  </h3>
+                  <div>
+                    <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
+                      CONTENT EDITOR
+                    </p>
+                    <h3 className="mb-0 mt-1 text-lg">
+                      {isViewingPublishedDraft
+                        ? `查看已發布提案 ${proposalVersion(editingDraft!)}`
+                        : editingDraft
+                        ? `修改內容提案 ${proposalVersion(editingDraft)}`
+                        : "新增內容提案"}
+                    </h3>
+                  </div>
                   {editingDraft && (
                     <button
                       type="button"
@@ -1707,12 +2045,12 @@ export default function Dashboard() {
                   </small>
                   <small className="mt-1 block font-semibold text-maker-blue">
                     {draftForm.postFormat === "image"
-                      ? "送審需填寫：一項圖片素材需求與一張公開圖片網址。"
+                      ? "送審需填寫：一張公開 HTTPS 圖片網址。"
                       : draftForm.postFormat === "image_carousel"
-                        ? "送審需填寫：至少兩項圖片素材需求與兩張公開圖片網址。"
+                        ? "送審需填寫：至少兩張公開 HTTPS 圖片網址。"
                         : draftForm.postFormat === "reel"
-                          ? "送審需填寫：一項影音素材需求與一支公開 Reel 影片網址。"
-                          : "送審需填寫：至少一項圖片與影音素材需求，並各提供至少一個公開網址；可加入多張圖片或多支影片。"}
+                          ? "送審需填寫：一支公開 HTTPS Reel 影片網址。"
+                          : "送審需填寫：至少一張公開 HTTPS 圖片網址與一支公開 HTTPS 影片網址；可加入多張圖片或多支影片。"}
                   </small>
                 </Field>
                 <Field label="預計發布時間（選填）">
@@ -1805,7 +2143,7 @@ export default function Dashboard() {
                   />
                 </Field>
                 {draftForm.postFormat !== "reel" && (
-                  <Field label="圖片素材需求（每行一項）">
+                <Field label="圖片素材需求（選填，每行一項）">
                     <textarea
                       className="input min-h-24 resize-y"
                       value={draftForm.imageRequirement}
@@ -1819,8 +2157,22 @@ export default function Dashboard() {
                     />
                   </Field>
                 )}
+                {draftForm.postFormat !== "reel" && (
+                  <section className="rounded-xl border border-maker-line bg-blue-50 p-4" aria-label="AI 生成圖片">
+                    <h4 className="m-0 font-semibold">AI 生成圖片</h4>
+                    <p className="my-2 text-sm text-maker-muted">會參考目前的活動、文案與圖片素材需求。生成後請先預覽，再選擇使用。</p>
+                    <label className="text-sm font-semibold">圖片方向
+                      <textarea className="input mt-1 min-h-20" value={imagePrompt} maxLength={2000} onChange={(event) => setImagePrompt(event.target.value)} placeholder="例如：明亮的工作坊，學生一起製作循線車" />
+                    </label>
+                    <button type="button" className="mt-2 rounded-lg bg-maker-blue px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" onClick={generateImage} disabled={imageSubmitting || !!imageRun || !selectedStrategy || isViewingPublishedDraft || editingDraft?.status === "EXECUTING"}>
+                      {imageRun || imageSubmitting ? "圖片生成中，等待背景工作…" : imageCandidate ? "重新生成" : "生成圖片"}
+                    </button>
+                    {imageError && <p role="alert" className="text-sm text-red-700">{imageError}</p>}
+                    {imageCandidate && <div className="mt-3"><img src={imageCandidate} alt="AI 生成的候選圖片" className="max-h-80 rounded-lg object-contain" /><button type="button" className="mt-2 rounded-lg bg-maker-blue px-3 py-2 text-sm font-semibold text-white" onClick={useGeneratedImage}>使用這張</button></div>}
+                  </section>
+                )}
                 {draftForm.postFormat !== "image" && (
-                  <Field label="影音素材需求（每行一項）">
+                  <Field label="影音素材需求（選填，每行一項）">
                     <textarea
                       className="input min-h-24 resize-y"
                       value={draftForm.videoRequirement}
@@ -1943,92 +2295,142 @@ export default function Dashboard() {
                   postFormat={draftForm.postFormat}
                 />
               </form>
-              <div className="rounded-xl border border-maker-line p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="m-0 text-lg">此 Strategy 的內容提案</h3>
-                  <button
-                    type="button"
-                    disabled={draftRefreshing}
-                    onClick={() => refreshDrafts(true)}
-                    className="rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {draftRefreshing ? "更新中…" : "重新整理"}
-                  </button>
-                </div>
-                {activeDrafts.length ? (
-                  <ol className="mt-4 grid max-h-[34rem] list-none gap-3 overflow-y-auto pr-2 p-0">
-                    {activeDrafts.map((draft) => (
-                      <li
-                        key={draft.id}
-                        className="rounded-xl border border-maker-line p-4"
-                      >
+              <aside aria-label="活動表單草稿工作區">
+                <section
+                  aria-labelledby="form-draft-heading"
+                  className="rounded-xl border border-maker-line bg-[#edf3f8] p-5"
+                >
+                  <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
+                    FORM DRAFT
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                    <h3 id="form-draft-heading" className="m-0 text-lg">
+                      活動報名表草稿
+                    </h3>
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-maker-muted">
+                      即將提供
+                    </span>
+                  </div>
+                  <p className="mb-0 mt-2 text-sm leading-6 text-maker-muted">
+                    此區將由 Agent 依 Strategy 建議報名表欄位與問題草稿，供確認後建立活動表單。
+                  </p>
+                </section>
+              </aside>
+            </div>
+            <section
+              aria-labelledby="content-copilot-heading"
+              className="mt-6 rounded-xl border border-maker-line p-5"
+            >
+              <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
+                CONTENT COPILOT
+              </p>
+              <h3 id="content-copilot-heading" className="mt-2 text-lg">
+                與 Agent 編修貼文
+              </h3>
+              <p className="mb-0 mt-2 text-sm leading-6 text-maker-muted">
+                選擇內容提案後，可在這裡與 Agent 討論文案、CTA、hashtags 與素材方向。建議套用後會先回到上方表單與預覽，確認後再建立新版本。
+              </p>
+              {editingDraft ? (
+                <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,.72fr)]">
+                  <div className="rounded-lg border border-maker-line bg-stone-50">
+                    <div className="flex items-center justify-between gap-3 border-b border-maker-line px-4 py-3">
+                      <span className="text-sm font-semibold">{proposalVersion(editingDraft)}：{draftForm.title || "未命名提案"}</span>
+                      <Pill status={editingDraft.status} />
+                    </div>
+                    <div ref={assistantConversationRef} className="max-h-72 space-y-3 overflow-y-auto p-4" aria-live="polite">
+                      {assistantMessages.length ? assistantMessages.map((message) => (
+                        <div key={message.id} className={message.role === "user" ? "ml-8 rounded-xl bg-maker-blue px-4 py-3 text-sm leading-6 text-white" : "mr-8 rounded-xl border border-maker-line bg-white px-4 py-3 text-sm leading-6 text-maker-ink"}>
+                          <p className="m-0 whitespace-pre-wrap">{message.text}</p>
+                        </div>
+                      )) : (
+                        <p className="m-0 py-8 text-center text-sm text-maker-muted">
+                          例如：「把開頭改得更吸引零基礎同學，保留原本 CTA。」
+                        </p>
+                      )}
+                    </div>
+                    <div className="border-t border-maker-line p-3">
+                      <label className="sr-only" htmlFor="draft-assistant-input">請 Agent 修改貼文</label>
+                      <textarea
+                        id="draft-assistant-input"
+                        value={assistantInput}
+                        onChange={(event) => setAssistantInput(event.target.value)}
+                        disabled={assistantSending || isViewingPublishedDraft || editingDraft.status === "EXECUTING"}
+                        rows={3}
+                        placeholder="告訴 Agent 想怎麼改，例如：語氣更活潑，但不要新增沒有提供的活動資訊。"
+                        className="w-full resize-y rounded-lg border border-maker-line bg-white px-3 py-2 text-sm outline-none transition focus:border-maker-blue focus:ring-2 focus:ring-blue-100 disabled:cursor-not-allowed disabled:bg-stone-100"
+                      />
+                      {assistantError && <p className="mb-0 mt-2 text-sm text-red-700">{assistantError}</p>}
+                      <div className="mt-3 flex justify-end">
                         <button
                           type="button"
-                          onClick={() => beginRevision(draft)}
-                          className="w-full text-left"
+                          onClick={askDraftAssistant}
+                          disabled={assistantSending || isViewingPublishedDraft || editingDraft.status === "EXECUTING"}
+                          className="rounded-lg bg-maker-blue px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#244e83] disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <span className="flex flex-wrap items-center justify-between gap-2">
-                            <strong>提案 {proposalVersion(draft)}</strong>
-                            <Pill status={draft.status} />
-                          </span>
-                          <span className="mt-2 block truncate text-sm text-maker-muted">
-                            {draft.payload.title ||
-                              draft.payload.caption ||
-                              "尚無提案內容"}
-                          </span>
-                          <span className="mt-2 block text-sm font-semibold text-maker-blue">
-                            點擊查看與修改 →
-                          </span>
+                          {assistantSending ? "Agent 編修中…" : "請 Agent 提出修改"}
                         </button>
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          {draft.status === "DRAFT" &&
-                            (() => {
-                              const missing = reviewRequirements(draft);
-                              return (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      missing.length > 0 ||
-                                      reviewSubmittingId === draft.id
-                                    }
-                                    onClick={() => submitForReview(draft.id)}
-                                    className="rounded-lg bg-maker-blue px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#244e83] disabled:cursor-not-allowed disabled:opacity-50"
-                                  >
-                                    {reviewSubmittingId === draft.id
-                                      ? "送審中…"
-                                      : "送交人工審核"}
-                                  </button>
-                                  {missing.length > 0 && (
-                                    <span className="text-xs text-maker-muted">
-                                      送交人工審核前需要完成：
-                                      {missing.join("、")}
-                                    </span>
-                                  )}
-                                </>
-                              );
-                            })()}
-                          {draft.status === "SUCCEEDED" && (
-                            <span className="font-mono text-xs font-semibold text-emerald-700">
-                              ✓ 已成功發布 (ID: {draft.external_id})
-                            </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-maker-line bg-[#edf3f8] p-4">
+                    <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">SUGGESTED CHANGES</p>
+                    <h4 className="mt-2 text-base">本次建議會怎麼改</h4>
+                    {latestAssistantSuggestion ? (
+                      suggestionChanges.length ? (
+                        <>
+                          <p className="mb-0 mt-2 text-sm leading-6 text-maker-muted">
+                            以下是尚未套用的差異。素材網址、發布時間與報名連結不會被 Agent 修改。
+                          </p>
+                          <p className="mb-0 mt-2 text-xs text-maker-muted">
+                            <del className="bg-red-100 text-red-800 decoration-red-600">刪除文字</del>
+                            <span className="mx-2">／</span>
+                            <ins className="bg-emerald-100 text-emerald-800 no-underline">新增文字</ins>
+                          </p>
+                          <div ref={suggestionChangesRef} className="mt-3 max-h-64 space-y-3 overflow-y-auto pr-1">
+                            {suggestionChanges.map((change) => (
+                              <div key={change.label} className="rounded-lg border border-maker-line bg-white p-3 text-sm">
+                                <p className="m-0 font-semibold text-maker-ink">{change.label}</p>
+                                <InlineTextDiff before={change.before} after={change.after} />
+                              </div>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => applyAssistantSuggestion(latestAssistantSuggestion)}
+                            className="mt-4 w-full rounded-lg bg-maker-blue px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#244e83]"
+                          >
+                            套用建議，繼續修改
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <p className="mb-0 mt-3 rounded-lg bg-white p-3 text-sm leading-6 text-maker-muted">
+                            這份建議已套用，或 Agent 判斷不需要更動內容。你仍可繼續對話提出新的修改方向。
+                          </p>
+                          {assistantUndoForms.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={undoLastAssistantSuggestion}
+                              className="mt-3 w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50"
+                            >
+                              不要這次修改，還原內容提案
+                            </button>
                           )}
-                          {draft.status === "FAILED" && (
-                            <span className="text-xs font-semibold text-red-700">
-                              發布失敗；可點擊上方卡片，以此版本建立新提案後重新送審。
-                            </span>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <p className="py-12 text-center text-maker-muted">
-                    尚未建立內容提案。
-                  </p>
-                )}
-              </div>
-            </div>
+                        </>
+                      )
+                    ) : (
+                      <p className="mb-0 mt-3 rounded-lg bg-white p-3 text-sm leading-6 text-maker-muted">
+                        Agent 回覆後，這裡會顯示目前內容與建議版本的差異，供你決定是否接受。
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-4 grid min-h-40 place-items-center rounded-lg border border-dashed border-maker-line bg-stone-50 p-4 text-center text-sm text-maker-muted">
+                  請先在上方「此 Strategy 的內容提案」選擇一則貼文，或先建立一則內容提案。
+                </div>
+              )}
+            </section>
           </>
         ) : (
           <p className="mt-8 rounded-xl bg-stone-50 p-6 text-center text-maker-muted">
@@ -2121,7 +2523,10 @@ export default function Dashboard() {
           </span>
         </div>
         {scheduledDrafts.length ? (
-          <ul className="mt-4 grid list-none gap-3 p-0 md:grid-cols-2">
+          <ul
+            className="mt-4 grid max-h-[28rem] list-none gap-3 overflow-y-auto pr-2 [scrollbar-gutter:stable] md:grid-cols-2"
+            aria-label="所有發布紀錄"
+          >
             {scheduledDrafts.map((draft) => (
               <li
                 key={draft.id}
@@ -2167,7 +2572,7 @@ export default function Dashboard() {
               發布紀錄
             </h2>
             <p className="mb-0 text-sm text-maker-muted">
-              顯示目前選擇 Strategy 的已發布、發布中與發布失敗提案。
+              顯示此工作區所有 Strategy 的已發布、發布中與發布失敗提案。
             </p>
           </div>
           <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold text-maker-blue">
@@ -2175,33 +2580,38 @@ export default function Dashboard() {
           </span>
         </div>
         {publicationHistory.length ? (
-          <ul className="mt-4 grid list-none gap-3 p-0 md:grid-cols-2">
+          <ul
+            className="mt-4 grid h-[31.5rem] grid-auto-rows-[10rem] list-none gap-3 overflow-y-auto pr-2 [scrollbar-gutter:stable] md:grid-cols-2"
+            aria-label="所有發布紀錄"
+          >
             {publicationHistory.map((draft) => {
               const result = draft.payload.publish_result;
               const publishedAt = result?.published_at || null;
               const failedAt = result?.failed_at || null;
               return (
-                <li key={draft.id} className="rounded-xl border border-maker-line p-4">
+                <li key={draft.id} className="flex h-full flex-col rounded-xl border border-maker-line p-3">
                   <button
                     type="button"
                     onClick={() => beginRevision(draft)}
                     className="w-full text-left"
                   >
-                    <span className="flex flex-wrap items-center justify-between gap-2">
-                      <strong>{draft.payload.title || `提案 ${proposalVersion(draft)}`}</strong>
+                    <span className="flex min-w-0 items-center justify-between gap-2">
+                      <strong className="truncate">
+                        {draft.payload.title || `提案 ${proposalVersion(draft)}`}
+                      </strong>
                       <Pill status={draft.status} />
                     </span>
-                    <p className="mb-0 mt-2 line-clamp-2 text-sm text-maker-muted">
+                    <p className="mb-0 mt-1 line-clamp-2 text-xs text-maker-muted">
                       {draft.payload.caption || "尚無貼文內容"}
                     </p>
                   </button>
-                  <div className="mt-3 border-t border-stone-200 pt-3 text-sm">
+                  <div className="mt-2 border-t border-stone-200 pt-2 text-xs">
                     {draft.status === "SUCCEEDED" && (
                       <>
                         <p className="m-0 text-maker-muted">
                           發布時間：{formatTaipeiTime(publishedAt)}
                         </p>
-                        <p className="mb-0 mt-1 break-all font-mono text-xs text-emerald-700">
+                        <p className="mb-0 mt-1 truncate font-mono text-xs text-emerald-700">
                           Meta 貼文 ID：{draft.external_id || result?.external_id || "尚未回傳"}
                         </p>
                       </>
@@ -2214,7 +2624,7 @@ export default function Dashboard() {
                         <p className="m-0 text-maker-muted">
                           失敗時間：{formatTaipeiTime(failedAt)}
                         </p>
-                        <p className="mb-0 mt-1 text-red-700">
+                        <p className="mb-0 mt-1 line-clamp-1 text-red-700">
                           原因：{result?.message || "此舊紀錄尚未保存失敗原因；可建立新版本後重新送審。"}
                         </p>
                       </>
@@ -2226,7 +2636,7 @@ export default function Dashboard() {
           </ul>
         ) : (
           <p className="mb-0 mt-4 rounded-xl border border-dashed border-stone-200 bg-stone-50 p-5 text-center text-sm text-maker-muted">
-            此 Strategy 尚無發布紀錄。
+            目前尚無發布紀錄。
           </p>
         )}
       </section>
@@ -2236,7 +2646,10 @@ export default function Dashboard() {
             onSubmit={save}
             className="w-full max-w-lg rounded-2xl bg-maker-paper p-6 shadow-2xl"
           >
-            <h2 className="mt-0 text-2xl pb-4">後端連線設定</h2>
+            <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
+              CONNECTION SETTINGS
+            </p>
+            <h2 className="mt-1 text-2xl pb-4">後端連線設定</h2>
             <div className="space-y-4">
               <Field label="FastAPI URL">
                 <input

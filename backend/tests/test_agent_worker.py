@@ -83,6 +83,24 @@ class AgentWorkerTests(unittest.TestCase):
             self.assertIsNone(self.worker.process_one_run())
             sync.assert_not_called()
 
+    def test_image_quota_error_is_reported_without_provider_details(self):
+        import httpx
+        row = SimpleNamespace(id=1, run_id="image-run", workspace_id=7, agent_provider="gemini",
+                              agent_model="image-model", input_payload={"job_type": "IMAGE_GENERATION"},
+                              attempts=1, output_payload=None, error_code=None, status="RUNNING")
+        request = httpx.Request("POST", "https://example.test")
+        response = httpx.Response(429, request=request)
+        error = httpx.HTTPStatusError("private provider details", request=request, response=response)
+        with patch.object(self.worker, "SessionLocal") as session, \
+             patch.object(self.worker, "claim_next_run", return_value=row), \
+             patch.object(self.worker, "checkpoint"), \
+             patch("app.image_generation.generate_image_for_run", side_effect=error):
+            session.return_value.__enter__.return_value = MagicMock()
+            self.worker.process_one_run()
+        self.assertEqual(row.status, "FAILED")
+        self.assertEqual(row.error_code, "IMAGE_QUOTA_EXCEEDED")
+        self.assertNotIn("private", row.error_message)
+
     def test_failed_write_exits_sync_transaction_with_error(self):
         from app.form_sync import sync_once
         error = RuntimeError('injected write failure')

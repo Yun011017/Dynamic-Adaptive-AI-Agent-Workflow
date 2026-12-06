@@ -6,6 +6,7 @@ only PENDING records, so multiple workers can poll the same Neon database.
 import argparse
 import json
 import time
+import httpx
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
@@ -204,6 +205,10 @@ def save_strategy(db: Session, row: AgentRun, recommendation: dict, source_refs:
     if signup_url:
         strategy_fields["signup_url"] = signup_url
     strategy_fields["data_source"] = source_refs
+    if row.input_payload.get("job_type") == "EVALUATION_FOLLOWUP":
+        strategy_fields["source_execution_id"] = row.input_payload["source_execution_id"]
+        strategy_fields["source_strategy_id"] = row.input_payload["source_strategy_id"]
+        strategy_fields["source_agent_run_id"] = row.run_id
     strategy = Strategy(
         workspace_id=row.workspace_id,
         goal_id=row.goal_id,
@@ -316,7 +321,10 @@ def process_one_run(run_id: str | None = None) -> str | None:
         checkpoint(db, row, "RUNNING", {"input": payload, "attempt": row.attempts})
         form_sync = None
         try:
-            if payload.get("job_type") == "CONTENT_DRAFT":
+            if payload.get("job_type") == "IMAGE_GENERATION":
+                from .image_generation import generate_image_for_run
+                output = generate_image_for_run(db, row)
+            elif payload.get("job_type") == "CONTENT_DRAFT":
                 output = create_generated_content_draft(db, row)
                 form_sync = None
             else:
@@ -362,7 +370,11 @@ def process_one_run(run_id: str | None = None) -> str | None:
         except Exception as exc:
             db.rollback()
             row.status = "FAILED"
-            row.error_code, row.error_message = agent_failure(exc)
+            if payload.get("job_type") == "IMAGE_GENERATION" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                row.error_code = "IMAGE_QUOTA_EXCEEDED"
+                row.error_message = "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。"
+            else:
+                row.error_code, row.error_message = agent_failure(exc)
         row.finished_at = datetime.now(timezone.utc)
         db.commit()
         checkpoint(db, row, row.status, {

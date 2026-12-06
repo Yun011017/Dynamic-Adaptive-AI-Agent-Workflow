@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
@@ -75,6 +76,113 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.client.get("/goals").status_code, 401)
         self.assertEqual(self.client.get("/goals", headers={"Authorization":"Bearer wrong"}).status_code, 401)
         self.assertEqual(self.client.get("/goals", headers=self.headers).status_code, 200)
+
+    def test_image_generation_queue_and_worker(self):
+        import base64
+        from unittest.mock import MagicMock
+        from pydantic import SecretStr
+        from app.models import MediaAsset
+
+        with SessionLocal() as session:
+            tenant = session.query(Workspace).filter_by(slug="development").one().id
+            goal = Goal(workspace_id=tenant, title="圖片流程測試", kpi_definition={}, constraints={})
+            session.add(goal)
+            session.flush()
+            strategy = Strategy(workspace_id=tenant, goal_id=goal.id, version=1, content="測試策略")
+            session.add(strategy)
+            session.commit()
+            strategy_id = strategy.id
+
+        response = self.client.post(f"/strategies/{strategy_id}/image-generation-runs", headers=self.headers,
+            json={"prompt": "電子零件插畫", "caption": "工作坊", "image_requirements": "明亮"})
+        self.assertEqual(response.status_code, 202)
+        run_id = response.json()["run_id"]
+        image = b"\x89PNG\r\n\x1a\nsynthetic-image"
+        provider_response = MagicMock()
+        provider_response.json.return_value = {"candidates": [{"content": {"parts": [{"inlineData": {
+            "mimeType": "image/png", "data": base64.b64encode(image).decode()}}]}}]}
+        with patch("app.image_generation.httpx.post", return_value=provider_response), \
+             patch("app.image_generation._r2_client") as storage, \
+             patch.object(settings, "google_api_key", SecretStr("test")), \
+             patch.object(type(settings), "r2_enabled", True), \
+             patch.object(settings, "r2_bucket_name", "test"), \
+             patch.object(settings, "r2_public_base_url", "https://media.example.test"):
+            self.assertEqual(process_one_run(run_id), run_id)
+            storage.return_value.put_object.assert_called_once()
+        result = self.client.get(f"/agent/runs/{run_id}", headers=self.headers).json()
+        self.assertEqual(result["status"], "COMPLETED")
+        with SessionLocal() as session:
+            asset = session.query(MediaAsset).filter_by(public_url=result["output_payload"]["image_url"]).one()
+            self.assertEqual(asset.status, "READY")
+            self.assertEqual(asset.workspace_id, tenant)
+
+    def test_evaluation_followup_retry_and_refresh(self):
+        from datetime import datetime, timezone
+        from app import agent_worker
+        with SessionLocal() as session:
+            tenant = session.query(Workspace).filter_by(slug="development").one().id
+            goal = Goal(workspace_id=tenant, title="Followup", kpi_definition={"reach": 100}, constraints={})
+            session.add(goal); session.flush()
+            strategy = Strategy(workspace_id=tenant, goal_id=goal.id, version=1, content="原策略")
+            session.add(strategy); session.flush()
+            execution = Execution(workspace_id=tenant, strategy_id=strategy.id, status="SUCCEEDED")
+            session.add(execution); session.flush()
+            event = ExternalEvent(workspace_id=tenant, provider="test", source_account="followup", source_object_id="1", source_version="1", event_type="synthetic", raw_payload={})
+            session.add(event); session.flush()
+            session.add(Observation(workspace_id=tenant, external_event_id=event.id, strategy_id=strategy.id, execution_id=execution.id, metric="reach", value=50, observed_at=datetime.now(timezone.utc)))
+            execution_id, goal_id = execution.id, goal.id
+            session.commit()
+        url = f"/executions/{execution_id}/evaluation"
+        first = self.client.post(url, headers=self.headers).json()
+        run_id = first["next_strategy_run_id"]
+        self.assertEqual(self.client.post(url, headers=self.headers).json()["next_strategy_run_id"], run_id)
+        self.assertEqual(self.client.post(url + "?refresh=true", headers=self.headers).status_code, 409)
+        with patch.object(agent_worker, "refresh_form_data", return_value={"status": "succeeded"}), patch.object(agent_worker, "run_agent", side_effect=RuntimeError("failed")):
+            process_one_run(run_id)
+        self.assertEqual(self.client.post(f"/agent/runs/{run_id}/retry", headers=self.headers).status_code, 202)
+        with patch.object(agent_worker, "refresh_form_data", return_value={"status": "succeeded"}), patch.object(agent_worker, "run_agent", return_value={"reason": "ok", "content_direction": "測試建議", "form_summary": {"response_count": 0}}) as agent:
+            process_one_run(run_id)
+        self.assertIn("下一輪先測試", agent.call_args.kwargs["context"])
+        with SessionLocal() as session:
+            created = session.query(Strategy).filter_by(goal_id=goal_id, version=2).one()
+            self.assertIn('source_execution_id', created.content)
+        refreshed = self.client.post(url + "?refresh=true", headers=self.headers)
+        self.assertNotEqual(refreshed.json()["next_strategy_run_id"], run_id)
+
+    @unittest.skipUnless(os.environ.get("RUN_REAL_GEMINI") == "1", "requires explicit real Gemini validation")
+    def test_real_gemini_evaluation_followup(self):
+        import json
+        from datetime import datetime, timezone
+        from app import agent_worker
+        with SessionLocal() as session:
+            tenant = session.query(Workspace).filter_by(slug="development").one().id
+            goal = Goal(workspace_id=tenant, title="測試活動宣傳", kpi_definition={"reach": 100}, constraints={})
+            session.add(goal); session.flush()
+            strategy = Strategy(workspace_id=tenant, goal_id=goal.id, version=1, content="以 Instagram 宣傳活動")
+            session.add(strategy); session.flush()
+            execution = Execution(workspace_id=tenant, strategy_id=strategy.id, status="SUCCEEDED")
+            session.add(execution); session.flush()
+            event = ExternalEvent(workspace_id=tenant, provider="test", source_account="gemini", source_object_id="1", source_version="1", event_type="synthetic", raw_payload={})
+            session.add(event); session.flush()
+            session.add(Observation(workspace_id=tenant, external_event_id=event.id, strategy_id=strategy.id, execution_id=execution.id, metric="reach", value=50, observed_at=datetime.now(timezone.utc)))
+            execution_id, goal_id = execution.id, goal.id
+            session.commit()
+        with patch.object(settings, "agent_provider", "gemini"), patch.object(settings, "agent_model", "gemini-3.5-flash-lite"), patch.object(agent_worker, "refresh_form_data", return_value={"status": "succeeded"}):
+            response = self.client.post(f"/executions/{execution_id}/evaluation", headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result["recommendation_source"], "llm")
+            run_id = result["next_strategy_run_id"]
+            process_one_run(run_id)
+            run = self.client.get(f"/agent/runs/{run_id}", headers=self.headers).json()
+            self.assertEqual(run["status"], "COMPLETED", run.get("error_message"))
+            self.assertTrue(run["output_payload"]["tool_called"])
+            self.assertIn(result["recommendations"][0], run["input_payload"]["context"])
+            with SessionLocal() as session:
+                created = session.query(Strategy).filter_by(goal_id=goal_id, version=2).one()
+                content = json.loads(created.content)
+                self.assertTrue(content["content_direction"])
+                self.assertEqual(content["source_execution_id"], execution_id)
 
     def test_02_api_chain_and_duplicate_version(self):
         g = self.client.post("/goals", headers=self.headers, json={"title":"Integration goal"})
@@ -155,7 +263,7 @@ class PlatformTests(unittest.TestCase):
     def test_09_repeated_migrate(self):
         command.upgrade(self.config,"head")
         with engine.connect() as c:
-            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar_one(),"0014")
+            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar_one(), ScriptDirectory.from_config(self.config).get_current_head())
 
     def test_10_agent_run_is_saved_and_scoped(self):
         goal = self.client.post("/goals", headers=self.headers, json={"title": "Improve workshop registrations"}).json()
@@ -690,6 +798,56 @@ class PlatformTests(unittest.TestCase):
         )
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual([item["id"] for item in listed.json()], [draft.json()["id"]])
+
+    def test_16b_publication_history_is_workspace_wide(self):
+        first_goal = self.client.post(
+            "/goals", headers=self.headers, json={"title": "Published one"}
+        ).json()
+        second_goal = self.client.post(
+            "/goals", headers=self.headers, json={"title": "Published two"}
+        ).json()
+        first_strategy = self.client.post(
+            f"/goals/{first_goal['id']}/strategies",
+            headers=self.headers,
+            json={"version": 1, "content": "First strategy"},
+        ).json()
+        second_strategy = self.client.post(
+            f"/goals/{second_goal['id']}/strategies",
+            headers=self.headers,
+            json={"version": 1, "content": "Second strategy"},
+        ).json()
+
+        def create_draft(strategy_id, caption):
+            response = self.client.post(
+                f"/strategies/{strategy_id}/content-drafts",
+                headers=self.headers,
+                json={
+                    "channel": "instagram",
+                    "caption": caption,
+                    "image_requirements": ["cover"],
+                    "image_urls": ["https://images.example.test/cover.jpg"],
+                },
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+            return response.json()
+
+        first_draft = create_draft(first_strategy["id"], "Published draft")
+        second_draft = create_draft(second_strategy["id"], "Failed draft")
+        with SessionLocal() as db:
+            first_action = db.get(ExecutionAction, first_draft["id"])
+            second_action = db.get(ExecutionAction, second_draft["id"])
+            first_action.status = "SUCCEEDED"
+            second_action.status = "FAILED"
+            db.commit()
+
+        history = self.client.get(
+            "/content-drafts/publication-history", headers=self.headers
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(
+            {item["id"] for item in history.json()},
+            {first_draft["id"], second_draft["id"]},
+        )
 
     def test_17_strategy_regeneration_versions_and_draft_links(self):
         goal = self.client.post(

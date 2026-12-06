@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     agent_run_lease_seconds: int = Field(default=300, ge=30, le=3600)
     frontend_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
     google_api_key: SecretStr | None = None
+    image_generation_model: str = "gemini-3.1-flash-image"
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     # Cloudflare R2 uses its S3-compatible API. Keep credentials server-side;
