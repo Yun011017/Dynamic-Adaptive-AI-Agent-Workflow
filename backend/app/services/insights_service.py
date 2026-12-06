@@ -4,9 +4,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Execution, ExecutionAction, Observation
-from app.evaluation import evaluate_execution
 
+from app.models import Execution, ExecutionAction, ExternalEvent, Observation
 
 class InstagramInsightsService:
     @staticmethod
@@ -18,7 +17,6 @@ class InstagramInsightsService:
         api_ver = settings.graph_api_version
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            # 1. 取得貼文基本互動數據與類型
             media_resp = await client.get(
                 f"https://graph.facebook.com/{api_ver}/{media_id}",
                 params={
@@ -34,18 +32,33 @@ class InstagramInsightsService:
             likes = media_data.get("like_count")
             comments = media_data.get("comments_count")
 
-            # 2. 依貼文類型向 Insights API 查詢指標
-            metrics = "reach,saved,shares,total_interactions"
-            if media_type == "VIDEO":
-                metrics = "reach,views,saved,shares,total_interactions"
+            media_type = media_data.get("media_type", "IMAGE")
+            likes = media_data.get("like_count")
+            comments = media_data.get("comments_count")
 
-            ins_resp = await client.get(
-                f"https://graph.facebook.com/{api_ver}/{media_id}/insights",
-                params={"metric": metrics, "access_token": token},
-            )
-            ins_data = ins_resp.json()
-            if ins_resp.status_code != 200 or "data" not in ins_data:
-                raise RuntimeError(f"取得 Insights 指標失敗: {ins_data}")
+            # 2. 依貼文類型向 Insights API 查詢對應指標
+            if media_type == "VIDEO":
+                candidate_metrics = ["reach,views,saved,shares,total_interactions", "reach,saved,shares,total_interactions"]
+            else:
+                # IMAGE 或 CAROUSEL_ALBUM 優先嘗試完整互動指標，若不支援則降級為 reach,saved
+                candidate_metrics = ["reach,saved,shares,total_interactions", "reach,saved"]
+
+            ins_data = {}
+            last_err = None
+            for metric_str in candidate_metrics:
+                ins_resp = await client.get(
+                    f"https://graph.facebook.com/{api_ver}/{media_id}/insights",
+                    params={"metric": metric_str, "access_token": token},
+                )
+                ins_data = ins_resp.json()
+                if ins_resp.status_code == 200 and "data" in ins_data:
+                    last_err = None
+                    break
+                last_err = ins_data
+
+            if last_err is not None:
+                raise RuntimeError(f"取得 Insights 指標失敗 ({media_type}): {last_err}")
+
 
             parsed_metrics: dict[str, int] = {}
             for item in ins_data.get("data", []):
@@ -56,6 +69,8 @@ class InstagramInsightsService:
 
             if "reach" not in parsed_metrics:
                 raise RuntimeError(f"Meta 尚未產出 reach 指標資料: {ins_data}")
+
+            
 
             return {
                 "media_id": media_id,
@@ -76,44 +91,74 @@ class InstagramInsightsService:
         db: Session,
         action: ExecutionAction,
         window: str = "manual",
-        trigger_evaluation: bool = True,
-    ) -> Observation:
+    ) -> list[Observation]:
         if action.status != "SUCCEEDED" or not action.external_id:
             raise ValueError("僅有已成功發布且具備 external_id 的貼文可抓取 Insights")
 
-        try:
-            metrics = await InstagramInsightsService.fetch_media_insights(action.external_id)
-            metrics["window"] = window
-            metrics["action_id"] = action.id
 
-            # 建立新的觀測快照存入 observations
-            obs = Observation(
-                workspace_id=action.workspace_id,
-                execution_id=action.execution_id,
-                source="instagram_insights",
-                metrics=metrics,
+
+        execution = db.scalar(
+            select(Execution).where(
+                Execution.id == action.execution_id,
+                Execution.workspace_id == action.workspace_id,
             )
-            db.add(obs)
+        )
+        if not execution:
+            raise ValueError("找不到對應的 Execution 紀錄")
 
-            # 清除先前的錯誤狀態
+        try:
+            data = await InstagramInsightsService.fetch_media_insights(action.external_id)
+            if action.published_at is None and data.get("published_timestamp"):
+                action.published_at = datetime.fromisoformat(
+                    data["published_timestamp"].replace("+0000", "+00:00")
+                )
+            observed_at = datetime.now(timezone.utc)
+            data["window"] = window
+            data["action_id"] = action.id
+
+            # 1. 建立 ExternalEvent 取得 BIGINT 主鍵，並保存完整觀測快照
+            event = ExternalEvent(
+                workspace_id=action.workspace_id,
+                provider="instagram",
+                source_account=settings.meta_ig_user_id or "default",
+                source_object_id=f"{action.id}:{action.external_id}",
+                source_version=f"{window}:{int(observed_at.timestamp())}",
+                event_type="instagram_insights",
+                raw_payload=data,
+                processing_status="PROCESSED",
+            )
+            db.add(event)
+            db.flush()  # 取得 event.id (BIGINT)
+
+            # 2. 將各項指標寫入 Observation，關聯 event.id
+            metric_keys = ["reach", "views", "likes", "comments", "saved", "shares", "total_interactions"]
+            created_rows: list[Observation] = []
+
+            for key in metric_keys:
+                val = data.get(key)
+                if val is None:
+                    continue
+                obs = Observation(
+                    workspace_id=action.workspace_id,
+                    strategy_id=execution.strategy_id,
+                    execution_id=action.execution_id,
+                    metric=key,
+                    value=val,
+                    external_event_id=event.id,
+                    observed_at=observed_at,
+                    attribution_status="ATTRIBUTED",
+                )
+                db.add(obs)
+                created_rows.append(obs)
+
             action.insights_last_error = None
             db.commit()
-            db.refresh(obs)
-
-            # 觸發 KPI 評估重算（對齊現有 evaluation.py 流程）
-            if trigger_evaluation:
-                execution = db.scalar(
-                    select(Execution).where(
-                        Execution.id == action.execution_id,
-                        Execution.workspace_id == action.workspace_id,
-                    )
-                )
-                if execution:
-                    evaluate_execution(db, execution)
-
-            return obs
+            for row in created_rows:
+                db.refresh(row)
+            return created_rows
 
         except Exception as e:
+            db.rollback()
             action.insights_last_error = str(e)
             db.commit()
             raise

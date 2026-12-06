@@ -28,6 +28,7 @@ from app.models import ExecutionAction, ApprovalRequest
 from app.services.publisher_service import InstagramPublisherService
 from app.services.publishing_audit import record_publish_failure, record_publish_success
 
+
 def process_scheduled_publishing(db: Session) -> str | None:
     """檢查已核准且到達發布時間的 Action，由 worker 執行發布"""
     now = datetime.now(timezone.utc)
@@ -81,6 +82,72 @@ def process_scheduled_publishing(db: Session) -> str | None:
             return f"Action {action.id} failed"
 
     return None
+
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.models import ExecutionAction, Observation
+from app.services.insights_service import InstagramInsightsService
+
+
+async def process_due_insights_observations(db: Session) -> int:
+    """掃描已發布貼文，若達到發布後 24 小時或 48 小時且尚未觀測，則自動抓取 Insights"""
+    now = datetime.now(timezone.utc)
+    actions = db.scalars(
+        select(ExecutionAction).where(
+            ExecutionAction.status == "SUCCEEDED",
+            ExecutionAction.external_id.isnot(None),
+            ExecutionAction.published_at.isnot(None),
+        )
+    ).all()
+
+    processed_count = 0
+    for action in actions:
+        published_at = action.published_at
+        if published_at.tzinfo is None:
+            published_at = published_at.replace(tzinfo=timezone.utc)
+
+        elapsed = now - published_at
+        target_windows: list[str] = []
+        if elapsed >= timedelta(hours=24):
+            target_windows.append("24h")
+        if elapsed >= timedelta(hours=48):
+            target_windows.append("48h")
+
+        if not target_windows:
+            continue
+
+        # 查詢該貼文已完成的觀測窗口
+        existing_events = db.scalars(
+            select(ExternalEvent).where(
+                ExternalEvent.workspace_id == action.workspace_id,
+                ExternalEvent.provider == "instagram",
+                ExternalEvent.event_type == "instagram_insights",
+                ExternalEvent.source_object_id == f"{action.id}:{action.external_id}",
+            )
+        ).all()
+
+        completed_windows = {
+            (ev.raw_payload or {}).get("window")
+            for ev in existing_events
+            if isinstance(ev.raw_payload, dict)
+        }
+
+        for window in target_windows:
+            if window in completed_windows:
+                continue
+            try:
+                await InstagramInsightsService.collect_and_record_for_action(
+                    db=db,
+                    action=action,
+                    window=window,
+                )
+                processed_count += 1
+            except Exception as exc:
+                # 失敗原因已寫入 action.insights_last_error，記錄日誌但不中斷其他貼文輪詢
+                print(f"[InsightsWorker] Action {action.id} ({window}) 抓取失敗: {exc}")
+
+    return processed_count
 
 def claim_next_run(db: Session, run_id: str | None = None) -> AgentRun | None:
     """Claim a waiting or stale run, skipping another worker's row lock."""
@@ -357,6 +424,10 @@ def main() -> None:
             pub_result = process_scheduled_publishing(db)
             if pub_result:
                 print(pub_result, flush=True)
+                
+            insights_count = asyncio.run(process_due_insights_observations(db))
+            if insights_count > 0:
+                print(f"Collected insights for {insights_count} action(s)", flush=True)
 
         run_id = process_one_run()
         if run_id:

@@ -856,3 +856,72 @@ async def execute_action(action_id: int, db: DB, tenant: Tenant, data: PublishAc
     record_publish_success(action, external_id)
     db.commit()
     return {"message": "發布成功", "action_id": action.id, "external_id": external_id, "status": "SUCCEEDED"}
+
+from app.services.insights_service import InstagramInsightsService
+from app.models import Execution, ExecutionAction, ExternalEvent, Observation
+
+@app.post("/execution-actions/{action_id}/fetch-insights")
+async def trigger_action_insights_fetch(action_id: int, db: DB, tenant: Tenant):
+    action = scoped(db, ExecutionAction, action_id, tenant)
+    if action.status != "SUCCEEDED" or not action.external_id:
+        raise HTTPException(400, "貼文尚未發布成功或缺少 Instagram Media ID")
+
+    try:
+        rows = await InstagramInsightsService.collect_and_record_for_action(
+            db=db,
+            action=action,
+            window="manual",
+        )
+        return {
+            "status": "ok",
+            "recorded_metrics": len(rows),
+        }
+    except Exception as exc:
+        raise HTTPException(502, f"Instagram Insights 抓取失敗: {exc}") from exc
+
+@app.get("/executions/{execution_id}/insights-summary")
+def get_execution_insights_summary(execution_id: int, db: DB, tenant: Tenant):
+    scoped(db, Execution, execution_id, tenant)
+    actions = db.scalars(
+        select(ExecutionAction).where(
+            ExecutionAction.execution_id == execution_id,
+            ExecutionAction.workspace_id == tenant,
+            ExecutionAction.status == "SUCCEEDED",
+        )
+    ).all()
+
+    events = db.scalars(
+        select(ExternalEvent)
+        .where(
+            ExternalEvent.workspace_id == tenant,
+            ExternalEvent.event_type == "instagram_insights",
+            ExternalEvent.id.in_(
+                select(Observation.external_event_id).where(
+                    Observation.execution_id == execution_id,
+                    Observation.workspace_id == tenant,
+                )
+            ),
+        )
+        .order_by(ExternalEvent.id.desc())
+    ).all()
+
+    return {
+        "execution_id": execution_id,
+        "published_actions": [
+            {
+                "action_id": a.id,
+                "external_id": a.external_id,
+                "published_at": a.published_at.isoformat() if a.published_at else None,
+                "insights_last_error": a.insights_last_error,
+            }
+            for a in actions
+        ],
+        "observations": [
+            {
+                "id": ev.id,
+                "observed_at": ev.created_at.isoformat() if getattr(ev, "created_at", None) else None,
+                "metrics": ev.raw_payload,
+            }
+            for ev in events
+        ],
+    }

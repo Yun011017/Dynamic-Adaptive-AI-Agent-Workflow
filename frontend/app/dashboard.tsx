@@ -394,6 +394,10 @@ function ApprovalPostDetails({ request }: { request: ApprovalItem }) {
 
 export default function Dashboard() {
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [fetchingInsightsId, setFetchingInsightsId] = useState<number | null>(null);
+  const [insightsByExecution, setInsightsByExecution] = useState<
+    Record<number, { published_actions: any[]; observations: any[] }>
+  >({});
 
   const fallback =
     process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
@@ -540,7 +544,40 @@ export default function Dashboard() {
       "/content-drafts/publication-history",
     )) as ContentDraft[];
     setPublicationDrafts(published);
+    await loadInsightsForExecutions(published);
   };
+
+  const loadInsightsForExecutions = async (items: ContentDraft[]) => {
+    const executionIds = [...new Set(items.filter((d) => d.status === "SUCCEEDED").map((d) => d.execution_id))];
+    if (!executionIds.length || !key) return;
+    const entries = await Promise.all(
+      executionIds.map(async (execId) => {
+        try {
+          const summary = await call(`/executions/${execId}/insights-summary`);
+          return [execId, summary] as const;
+        } catch {
+          return [execId, { published_actions: [], observations: [] }] as const;
+        }
+      }),
+    );
+    setInsightsByExecution(Object.fromEntries(entries));
+  };
+
+  const handleFetchInsights = async (actionId: number, executionId: number) => {
+    setFetchingInsightsId(actionId);
+    setError("");
+    try {
+      await call(`/execution-actions/${actionId}/fetch-insights`, { method: "POST" });
+      const summary = await call(`/executions/${executionId}/insights-summary`);
+      setInsightsByExecution((prev) => ({ ...prev, [executionId]: summary }));
+      setFeedback("已成功取得最新 Instagram Insights 數據並更新 KPI 評估。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "抓取 Instagram Insights 失敗。");
+    } finally {
+      setFetchingInsightsId(null);
+    }
+  };
+
   const refreshDrafts = async (showFeedback = false) => {
     if (!selectedStrategy) return;
     setDraftRefreshing(true);
@@ -2575,7 +2612,7 @@ export default function Dashboard() {
         </div>
         {publicationHistory.length ? (
           <ul
-            className="mt-4 grid h-[31.5rem] grid-auto-rows-[10rem] list-none gap-3 overflow-y-auto pr-2 [scrollbar-gutter:stable] md:grid-cols-2"
+            className="mt-4 grid h-[31.5rem] grid-auto-rows list-none gap-3 overflow-y-auto pr-2 [scrollbar-gutter:stable] md:grid-cols-2"
             aria-label="所有發布紀錄"
           >
             {publicationHistory.map((draft) => {
@@ -2600,16 +2637,61 @@ export default function Dashboard() {
                     </p>
                   </button>
                   <div className="mt-2 border-t border-stone-200 pt-2 text-xs">
-                    {draft.status === "SUCCEEDED" && (
-                      <>
-                        <p className="m-0 text-maker-muted">
-                          發布時間：{formatTaipeiTime(publishedAt)}
-                        </p>
-                        <p className="mb-0 mt-1 truncate font-mono text-xs text-emerald-700">
-                          Meta 貼文 ID：{draft.external_id || result?.external_id || "尚未回傳"}
-                        </p>
-                      </>
-                    )}
+
+                    {draft.status === "SUCCEEDED" && (() => {
+                      const summary = insightsByExecution[draft.execution_id];
+                      const actionInfo = summary?.published_actions?.find((a) => a.action_id === draft.id);
+                      const obsList = (summary?.observations || []).filter(
+                        (o) => o.metrics?.action_id === draft.id,
+                      );
+                      const latestObs = obsList[0]?.metrics;
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="m-0 text-maker-muted">
+                              發布時間：{formatTaipeiTime(publishedAt)}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={fetchingInsightsId === draft.id}
+                              onClick={() => handleFetchInsights(draft.id, draft.execution_id)}
+                              className="rounded bg-maker-blue px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#244e83] disabled:opacity-50"
+                            >
+                              {fetchingInsightsId === draft.id ? "抓取中…" : "抓取 Insights"}
+                            </button>
+                          </div>
+                          <p className="m-0 truncate font-mono text-xs text-emerald-700">
+                            Meta 貼文 ID：{draft.external_id || result?.external_id || "尚未回傳"}
+                          </p>
+                          {actionInfo?.insights_last_error && (
+                            <p className="m-0 rounded bg-red-50 px-2 py-1 text-[11px] text-red-700">
+                              觀測失敗：{actionInfo.insights_last_error}
+                            </p>
+                          )}
+                          {latestObs ? (
+                            <div className="mt-1.5 rounded bg-stone-50 p-2 text-[11px] text-maker-ink">
+                              <div className="flex justify-between text-maker-muted">
+                                <span>窗口：{latestObs.window || "manual"}</span>
+                                <span>{formatTaipeiTime(latestObs.fetched_at)}</span>
+                              </div>
+                              <div className="mt-1 grid grid-cols-3 gap-1 font-medium">
+                                <span>觸及：{latestObs.reach ?? "尚無資料"}</span>
+                                <span>按讚：{latestObs.likes ?? "尚無資料"}</span>
+                                <span>留言：{latestObs.comments ?? "尚無資料"}</span>
+                                <span>分享：{latestObs.shares ?? "尚無資料"}</span>
+                                <span>儲存：{latestObs.saved ?? "尚無資料"}</span>
+                                <span>互動：{latestObs.total_interactions ?? "尚無資料"}</span>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="m-0 text-[11px] text-maker-muted">
+                              Insights：尚無資料（發布滿 24h / 48h 自動抓取，或可手動點擊上方按鈕）
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {draft.status === "EXECUTING" && (
                       <p className="m-0 text-maker-muted">Meta 正在處理素材與發布貼文。</p>
                     )}
