@@ -1466,7 +1466,18 @@ export default function Dashboard() {
   };
 
   return (
-    <main className="mx-auto min-h-screen w-[min(1160px,92vw)] py-10 text-maker-ink">
+    <main className="mx-auto min-h-screen w-[min(1440px,94vw)] py-10 text-maker-ink">
+      <div className="flex flex-col gap-6 lg:flex-row">
+      <aside className="h-fit rounded-2xl border border-maker-line bg-white p-5 lg:sticky lg:top-6 lg:w-56 lg:shrink-0" aria-label="工作流程導覽">
+        <a href="/" className="font-mono text-xs font-bold tracking-widest text-maker-blue">← 返回首頁</a>
+        <h2 className="mt-6 text-lg font-semibold">工作流程</h2>
+        <p className="mt-1 text-sm text-maker-muted">依步驟建立與管理活動</p>
+        <nav className="mt-5 flex flex-wrap gap-2 lg:flex-col">
+          {[["#work", "01", "建立策略"], ["#content-drafts", "02", "內容提案"], ["#approval", "03", "人工審核"], ["#schedule", "04", "排程發布"], ["#publication", "05", "發布紀錄"]].map(([href, number, title]) => <a key={href} href={href} className="rounded-xl px-3 py-3 text-sm font-semibold text-stone-700 hover:bg-blue-50 hover:text-maker-blue"><span className="mr-3 font-mono text-xs text-maker-blue">{number}</span>{title}</a>)}
+        </nav>
+        <button type="button" onClick={() => setSettings(true)} className="mt-6 w-full rounded-xl border border-maker-line px-3 py-3 text-left text-sm font-semibold text-maker-blue">API 連線設定</button>
+      </aside>
+      <div className="min-w-0 flex-1">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
@@ -1495,7 +1506,7 @@ export default function Dashboard() {
           {feedback}
         </div>
       )}
-      <div className="grid gap-5 lg:grid-cols-[.9fr_1.1fr]">
+      <div id="work" className="grid scroll-mt-6 gap-5 lg:grid-cols-[.9fr_1.1fr]">
         <section className="rounded-2xl border border-maker-line bg-maker-paper p-6 shadow-panel">
           {showForm ? (
             <>
@@ -2440,7 +2451,7 @@ export default function Dashboard() {
       </section>
 
       {/* ======= 加入審核專區控制台 ======= */}
-      <section className="mt-5 rounded-2xl border border-amber-200 bg-amber-50/50 p-6 shadow-panel">
+      <section id="approval" className="mt-5 scroll-mt-6 rounded-2xl border border-amber-200 bg-amber-50/50 p-6 shadow-panel">
         <div className="flex items-center justify-between">
           <div>
             <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-amber-800">
@@ -2503,6 +2514,7 @@ export default function Dashboard() {
       </section>
       {/* ================================= */}
       <section
+        id="schedule"
         className="mt-5 rounded-2xl border border-orange-200 bg-orange-50 p-6 shadow-panel"
         aria-labelledby="schedule-heading"
       >
@@ -2560,6 +2572,7 @@ export default function Dashboard() {
         )}
       </section>
       <section
+        id="publication"
         className="mt-5 rounded-2xl border border-maker-line bg-white p-6 shadow-panel"
         aria-labelledby="publication-heading"
       >
@@ -2683,6 +2696,8 @@ export default function Dashboard() {
           </form>
         </div>
       )}
+      </div>
+      </div>
     </main>
   );
 }
