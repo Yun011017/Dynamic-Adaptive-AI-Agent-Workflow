@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 
 from .agent_runner import _model_for
+from .config import settings
 from .models import Goal, Strategy
 from .schemas import ContentDraftAssistantResponse, ContentDraftAssistantSuggestion, ContentDraftCreate
 
@@ -108,7 +109,7 @@ def generate_content_draft(
             schedule_requested=schedule_requested,
         )
 
-    model = _model_for(provider, model_name)
+    model = _model_for(provider, model_name, goal.workspace_id) if settings.personal_accounts_enabled else _model_for(provider, model_name)
     prompt = {
         "goal": {"title": goal.title, "description": goal.description, "constraints": goal.constraints},
         "strategy": {"id": strategy.id, "version": strategy.version, "content": strategy.content, "rationale": strategy.rationale},
@@ -205,7 +206,7 @@ def revise_content_draft_with_agent(
     }
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    model = _model_for(provider, model_name)
+    model = _model_for(provider, model_name, goal.workspace_id) if settings.personal_accounts_enabled else _model_for(provider, model_name)
     response = model.invoke([
         SystemMessage(content=CONTENT_SYSTEM_PROMPT),
         HumanMessage(content=json.dumps(prompt, ensure_ascii=False)),

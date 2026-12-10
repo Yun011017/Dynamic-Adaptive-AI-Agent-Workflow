@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     r2_proxy_fallback_max_bytes: int = Field(default=4 * 1024 * 1024, ge=1, le=20 * 1024 * 1024)
     media_upload_ttl_hours: int = Field(default=24, ge=1, le=168)
     cron_secret: SecretStr | None = None
+    account_settings_encryption_key: SecretStr | None = None
+    personal_accounts_enabled: bool = False
     google_forms_apps_script_url: str = ""
     google_forms_factory_url: str = ""
     google_forms_factory_secret: SecretStr | None = None

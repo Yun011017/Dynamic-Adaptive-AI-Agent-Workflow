@@ -9,7 +9,7 @@ class EvaluationTest(unittest.TestCase):
     def test_llm_enhances_recommendation_without_changing_kpi_result(self):
         model = SimpleNamespace(invoke=lambda messages: SimpleNamespace(content="保留原本的曝光做法。"))
         with (
-            patch("app.evaluation.settings", SimpleNamespace(agent_provider="gemini", agent_model="test")),
+            patch("app.evaluation.settings", SimpleNamespace(agent_provider="gemini", agent_model="test", personal_accounts_enabled=False)),
             patch("app.evaluation._model_for", return_value=model) as model_factory,
         ):
             result = build_evaluation_graph().invoke({

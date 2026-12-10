@@ -8,6 +8,10 @@ from app.models import ExecutionAction
 def _failure_message(error: Exception) -> str:
     """Return a useful reason without persisting credentials or raw API responses."""
     detail = str(error).lower()
+    if "尚未設定個人服務設定" in detail:
+        return "尚未設定個人的 Instagram 帳號 ID 或 Meta 存取權杖。"
+    if "個人帳號工作程序尚未啟用" in detail:
+        return "個人帳號發布服務尚未啟用，請聯絡管理員。"
     if "access token" in detail or "oauth" in detail:
         return "Meta 存取權杖無效、已過期或缺少發布權限。"
     if "timed out" in detail or "timeout" in detail:

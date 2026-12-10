@@ -16,6 +16,7 @@ dependencies = [
     "httpx==0.28.1",
     "boto3==1.40.61",
     "python-multipart==0.0.20",
+    "cryptography>=42,<51",
 ]
 
 [tool.vercel]

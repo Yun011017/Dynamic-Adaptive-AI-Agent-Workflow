@@ -43,11 +43,16 @@ app.add_middleware(
     # Production origins remain explicitly controlled by FRONTEND_ORIGINS.
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 bearer = HTTPBearer(auto_error=False)
 DB = Annotated[Session, Depends(get_db)]
+
+# Kept off until personal credentials are wired through all background services.
+if settings.personal_accounts_enabled:
+    from .accounts import router as accounts_router
+    app.include_router(accounts_router)
 
 
 @app.middleware("http")
@@ -55,6 +60,8 @@ async def request_id(request: Request, call_next):
     request.state.request_id = uuid.uuid4().hex
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
+    if request.url.path.startswith("/accounts/"):
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -70,6 +77,17 @@ async def database_error(request: Request, exc: SQLAlchemyError):
 
 def workspace(db: DB, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> int:
     # Temporary development-only gate, NOT a replacement for the OIDC/RBAC owner.
+    if credentials and settings.personal_accounts_enabled:
+        from .account_security import session_token_digest
+        from .models import Account, AccountSession
+        personal_workspace = db.scalar(
+            select(Workspace.id).join(Account, Account.workspace_id == Workspace.id)
+            .join(AccountSession, AccountSession.account_id == Account.id)
+            .where(AccountSession.token_digest == session_token_digest(credentials.credentials),
+                   AccountSession.expires_at > datetime.now(timezone.utc), Workspace.status == "active")
+        )
+        if personal_workspace is not None:
+            return personal_workspace
     if not settings.platform_api_key:
         raise HTTPException(503, "Development API access is disabled")
     if not credentials or not hmac.compare_digest(credentials.credentials, settings.platform_api_key):
@@ -84,6 +102,15 @@ def workspace(db: DB, credentials: Annotated[HTTPAuthorizationCredentials | None
 
 
 Tenant = Annotated[int, Depends(workspace)]
+
+
+def workspace_models(db: Session, tenant: int) -> dict:
+    if settings.personal_accounts_enabled:
+        from .workspace_credentials import model_preferences
+        return model_preferences(db, tenant)
+    return {"agent_provider": settings.agent_provider, "agent_model": settings.agent_model,
+            "form_provider": settings.form_llm_provider, "form_model": settings.form_llm_model,
+            "image_model": settings.image_generation_model}
 
 
 def scoped(db, model, object_id, workspace_id, *, lock=False):
@@ -290,6 +317,8 @@ def get_execution_evaluation(execution_id: int, db: DB, tenant: Tenant):
         reset=db.rollback,
     )
     result = evaluation_graph.invoke({
+        "workspace_id": tenant,
+        "model_preferences": workspace_models(db, tenant),
         "targets": goal.kpi_definition,
         "strategy_context": {
             "goal": goal.title,
@@ -346,10 +375,11 @@ def save_execution_evaluation(execution_id: int, db: DB, tenant: Tenant, refresh
             "previous_strategy": strategy.content,
             "evaluation": result,
         }, ensure_ascii=False, default=str)
+        selected_models = workspace_models(db, tenant)
         run = AgentRun(
             workspace_id=tenant, run_id=str(uuid.uuid4()), goal_id=goal.id,
-            status="PENDING", agent_provider=settings.agent_provider,
-            agent_model=settings.agent_model,
+            status="PENDING", agent_provider=selected_models["agent_provider"],
+            agent_model=selected_models["agent_model"],
             input_payload={"job_type": "EVALUATION_FOLLOWUP", "goal_id": goal.id,
                            "goal": goal.title, "context": context,
                            "constraints": goal.constraints or {},
@@ -475,12 +505,13 @@ def list_publication_history(db: DB, tenant: Tenant, limit: int = 100):
 def queue_content_draft(strategy_id: int, data: ContentDraftGenerateRequest, db: DB, tenant: Tenant):
     """Queue model work; the background worker creates the persisted content draft."""
     strategy = scoped(db, Strategy, strategy_id, tenant)
+    selected_models = workspace_models(db, tenant)
     row = queue_content_draft_run(
         db,
         workspace_id=tenant,
         strategy_id=strategy.id,
-        provider=settings.agent_provider,
-        model_name=settings.agent_model,
+        provider=selected_models["agent_provider"],
+        model_name=selected_models["agent_model"],
         content_format=data.content_format,
         scheduled_at=data.scheduled_at,
         schedule_requested=data.schedule_requested,
@@ -493,10 +524,11 @@ def queue_content_draft(strategy_id: int, data: ContentDraftGenerateRequest, db:
 @app.post("/strategies/{strategy_id}/image-generation-runs", response_model=AgentRunRead, status_code=202)
 def queue_image_generation(strategy_id: int, data: ImageGenerationRequest, db: DB, tenant: Tenant):
     strategy = scoped(db, Strategy, strategy_id, tenant)
+    selected_models = workspace_models(db, tenant)
     row = AgentRun(
         workspace_id=tenant, goal_id=strategy.goal_id, run_id=str(uuid.uuid4()), status="PENDING",
         input_payload={"job_type": "IMAGE_GENERATION", "strategy_id": strategy.id, **data.model_dump()},
-        agent_provider="gemini", agent_model=settings.image_generation_model,
+        agent_provider="gemini", agent_model=selected_models["image_model"],
     )
     db.add(row)
     db.commit()
@@ -539,13 +571,14 @@ def revise_draft_with_agent(action_id: int, data: ContentDraftAssistantRequest, 
     except Exception as exc:
         raise HTTPException(422, "這則提案資料無法用於 Agent 編修") from exc
     try:
+        selected_models = workspace_models(db, tenant)
         return revise_content_draft_with_agent(
             goal=goal,
             strategy=strategy,
             current_draft=current_draft,
             message=data.message,
-            provider=settings.agent_provider,
-            model_name=settings.agent_model,
+            provider=selected_models["agent_provider"],
+            model_name=selected_models["agent_model"],
         )
     except ContentDraftGenerationError as exc:
         logger.exception("Content-draft assistant returned an invalid suggestion for action %s", action_id)
@@ -588,14 +621,15 @@ def create_agent_run(data: AgentRunCreate, db: DB, tenant: Tenant):
     """Queue an Agent run for a separate worker; HTTP never waits for model work."""
     scoped(db, Goal, data.goal_id, tenant)
     input_payload = data.model_dump()
+    selected_models = workspace_models(db, tenant)
     row = AgentRun(
         workspace_id=tenant,
         run_id=str(uuid.uuid4()),
         goal_id=data.goal_id,
         status="PENDING",
         input_payload=input_payload,
-        agent_provider=settings.agent_provider,
-        agent_model=settings.agent_model,
+        agent_provider=selected_models["agent_provider"],
+        agent_model=selected_models["agent_model"],
     )
     db.add(row)
     db.commit()

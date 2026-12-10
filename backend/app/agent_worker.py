@@ -19,7 +19,7 @@ from .content_generator import generate_content_draft
 from .form_sync import sync_once
 from .config import settings
 from .db import SessionLocal
-from .models import AgentRun, AgentRunCheckpoint, Execution, ExternalEvent, FormResponse, Goal, Observation, Strategy
+from .models import AgentRun, AgentRunCheckpoint, Execution, ExternalEvent, FormResponse, Goal, Observation, Strategy, Workspace
 from .schemas import ContentDraftGenerateRequest
 
 import asyncio
@@ -300,6 +300,10 @@ def agent_failure(exc, _depth=0):
         pass
     if isinstance(exc, RuntimeError):
         message = str(exc)
+        if message.startswith('尚未設定個人服務設定：'):
+            return 'PERSONAL_SETTING_MISSING', '請先在個人服務設定中填入所需的 API 金鑰。'
+        if message == '個人帳號工作程序尚未啟用':
+            return 'PERSONAL_WORKER_DISABLED', '個人帳號工作程序尚未啟用，請聯絡管理員。'
         if message.endswith('_API_KEY is not configured for the worker'):
             return 'AGENT_PROVIDER_NOT_CONFIGURED', '執行工作的 worker 尚未設定模型 API 金鑰。'
         if message == 'Agent completed without reading the required form-summary tool':
@@ -321,6 +325,12 @@ def process_one_run(run_id: str | None = None) -> str | None:
         checkpoint(db, row, "RUNNING", {"input": payload, "attempt": row.attempts})
         form_sync = None
         try:
+            # A misconfigured worker must never process a personal job using
+            # the server's shared API keys, even if the HTTP app is enabled.
+            if not settings.personal_accounts_enabled:
+                workspace_slug = db.scalar(select(Workspace.slug).where(Workspace.id == workspace_id))
+                if isinstance(workspace_slug, str) and workspace_slug.startswith("user-"):
+                    raise RuntimeError("個人帳號工作程序尚未啟用")
             if payload.get("job_type") == "IMAGE_GENERATION":
                 from .image_generation import generate_image_for_run
                 output = generate_image_for_run(db, row)

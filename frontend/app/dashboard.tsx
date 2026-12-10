@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import FormBindingPanel from "./form-binding-panel";
+import AccountAccess from "./account-access";
+import AccountSettings from "./account-settings";
 
 const labels = {
   PENDING: "等待 worker",
@@ -399,6 +401,9 @@ export default function Dashboard() {
     process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
   const [base, setBase] = useState(fallback);
   const [key, setKey] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [accountAccessOpen, setAccountAccessOpen] = useState(false);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [runs, setRuns] = useState([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
@@ -572,6 +577,7 @@ export default function Dashboard() {
       savedKey = sessionStorage.getItem("agentApiKey");
     if (savedBase) setBase(savedBase);
     if (savedKey) setKey(savedKey);
+    setAccountName(sessionStorage.getItem("agentAccountName") || "");
   }, []);
   useEffect(() => {
     if (key) loadHistory().catch(() => setConnection(false));
@@ -672,9 +678,8 @@ export default function Dashboard() {
       if (!response.ok) throw new Error();
       sessionStorage.setItem("agentApiBase", normal());
       sessionStorage.setItem("agentApiKey", key);
-      setSettings(false);
-      setConnection(true);
-      await loadHistory();
+      sessionStorage.removeItem("agentAccountName");
+      window.location.reload();
     } catch {
       setError("無法連線後端，請確認 FastAPI URL。 ");
     }
@@ -1489,6 +1494,13 @@ export default function Dashboard() {
           <span className="font-mono text-xs">
             {connection ? "● 後端已連線" : "● 尚未連線"}
           </span>
+          {accountName ? <>
+            <button type="button" onClick={() => setAccountSettingsOpen(true)} className="rounded-xl bg-blue-50 px-4 py-3 font-semibold text-maker-blue">{accountName}・個人 API 設定</button>
+            <button type="button" onClick={async () => {
+              try { await fetch(`${normal()}/accounts/logout`, { method: "POST", headers: { Authorization: `Bearer ${key}` } }); }
+              finally { sessionStorage.removeItem("agentApiKey"); sessionStorage.removeItem("agentAccountName"); window.location.reload(); }
+            }} className="rounded-xl bg-stone-100 px-4 py-3 font-semibold">登出</button>
+          </> : <button type="button" onClick={() => setAccountAccessOpen(true)} className="rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white">登入／註冊</button>}
           <button
             onClick={() => setSettings(true)}
             className="rounded-xl bg-stone-100 px-4 py-3 font-semibold text-maker-blue"
@@ -2653,6 +2665,11 @@ export default function Dashboard() {
           </p>
         )}
       </section>
+      {accountAccessOpen && <AccountAccess base={normal()} onClose={() => setAccountAccessOpen(false)} onLogin={(token, username) => {
+        sessionStorage.setItem("agentApiBase", normal()); sessionStorage.setItem("agentApiKey", token); sessionStorage.setItem("agentAccountName", username);
+        window.location.reload();
+      }} />}
+      {accountSettingsOpen && accountName && <AccountSettings base={normal()} token={key} onClose={() => setAccountSettingsOpen(false)} />}
       {settings && (
         <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4">
           <form
