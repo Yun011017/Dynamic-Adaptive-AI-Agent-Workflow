@@ -1521,12 +1521,12 @@ export default function Dashboard() {
               finally { sessionStorage.removeItem("agentApiKey"); sessionStorage.removeItem("agentAccountName"); window.location.reload(); }
             }} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-stone-100 px-3 py-3 text-sm font-semibold">登出</button>
           </> : <button type="button" onClick={() => setAccountAccessOpen(true)} className="rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white">登入／註冊</button>}
-          <button
+          {!accountName && <button
             onClick={() => setSettings(true)}
             className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-stone-100 px-3 py-3 text-sm font-semibold text-maker-blue"
           >
             連線設定
-          </button>
+          </button>}
         </div>
       </header>
       {feedback && (
