@@ -279,13 +279,13 @@ export default function RegistrationManagement({ apiBase, apiKey, initialGoalId 
       </div>
       <div className="grid gap-4 rounded-2xl border border-maker-line bg-white p-5 md:grid-cols-2">
         <Distribution title="社員身分" total={summary.total} items={[
-          { label: "社員", count: summary.members, color: "bg-maker-blue", select: () => filter("membership", "member") },
-          { label: "非社員", count: summary.non_members, color: "bg-sky-300", select: () => filter("membership", "non_member") },
-          { label: "未知", count: summary.membership_unknown, color: "bg-stone-300", select: () => filter("membership", "unknown") }]} />
+          { label: "社員", count: summary.members, color: "#2f5e9e", select: () => filter("membership", "member") },
+          { label: "非社員", count: summary.non_members, color: "#65bcdf", select: () => filter("membership", "non_member") },
+          { label: "未知", count: summary.membership_unknown, color: "#c4bfb7", select: () => filter("membership", "unknown") }]} />
         <Distribution title="參加意願" total={summary.total} items={[
-          { label: "參加", count: summary.attending, color: "bg-emerald-500", select: () => filter("attendance", "yes") },
-          { label: "不參加", count: summary.not_attending, color: "bg-stone-400", select: () => filter("attendance", "no") },
-          { label: "未知", count: summary.attendance_unknown, color: "bg-amber-300", select: () => filter("attendance", "unknown") }]} />
+          { label: "參加", count: summary.attending, color: "#059669", select: () => filter("attendance", "yes") },
+          { label: "不參加", count: summary.not_attending, color: "#898784", select: () => filter("attendance", "no") },
+          { label: "未知", count: summary.attendance_unknown, color: "#eeb545", select: () => filter("attendance", "unknown") }]} />
       </div>
       <div className="rounded-2xl border border-maker-line bg-white p-5">
         <div className="flex flex-wrap gap-2">
@@ -475,12 +475,75 @@ function Select({ label, value, options, onChange, disabled }: {
   </select></label>;
 }
 
-function Distribution({ title, total, items }: { title: string; total: number; items: { label: string; count: number; color: string; select: () => void }[] }) {
-  return <div><h3 className="mb-3 mt-0 text-sm font-semibold">{title}</h3>
-    <div className="mb-3 flex h-3 overflow-hidden rounded-full bg-stone-100" aria-hidden="true">{items.map((item) => <span key={item.label} className={item.color} style={{ width: `${total ? item.count / total * 100 : 0}%` }} />)}</div>
-    <div className="flex flex-wrap gap-4">{items.map((item) => <button type="button" key={item.label} onClick={item.select} className="flex items-center gap-2 text-xs">
-      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${item.color}`} />{item.label} <strong>{item.count.toLocaleString()}</strong>
-      <span className="text-maker-muted">{total ? Math.round(item.count / total * 100) : 0}%</span>
-    </button>)}</div>
-  </div>;
+const chartTypes = { bar: "長條圖", pie: "圓餅圖", donut: "環圈圖", table: "表格" };
+type ChartType = keyof typeof chartTypes;
+type Category = { label: string; count: number; color: string; select: () => void };
+
+function Distribution({ title, total, items }: { title: string; total: number; items: Category[] }) {
+  const [mode, setMode] = useState<ChartType>("bar");
+  const storageKey = `registration.chart.${title}`;
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved && Object.prototype.hasOwnProperty.call(chartTypes, saved)) setMode(saved as ChartType);
+    } catch { /* Storage is optional in private browsing. */ }
+  }, [storageKey]);
+
+  function changeMode(next: ChartType) {
+    setMode(next);
+    try { localStorage.setItem(storageKey, next); } catch { /* Keep the in-memory choice. */ }
+  }
+
+  const circular = mode === "pie" || mode === "donut";
+  const rows = items.map((item, i) => ({
+    ...item,
+    percent: total ? item.count / total * 100 : 0,
+    start: total ? items.slice(0, i).reduce((sum, entry) => sum + entry.count, 0) / total * 100 : 0,
+  }));
+
+  return <section className="min-w-0">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <h3 className="m-0 text-sm font-semibold">{title}</h3>
+      <select aria-label={`${title}呈現方式`} value={mode} onChange={event => changeMode(event.target.value as ChartType)}
+        className="rounded-lg border border-maker-line bg-white px-3 py-1.5 text-sm text-maker-blue">
+        {Object.entries(chartTypes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </div>
+    {!total ? <p className="py-8 text-center text-sm text-maker-muted">尚無回覆</p> :
+      <div className={circular ? "flex flex-wrap items-center gap-4" : ""}>
+        {circular && <div className="relative mx-auto h-32 w-32 shrink-0">
+          <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden="true">
+            {rows.filter(row => row.count).map(row => <circle key={row.label} cx="50" cy="50"
+              r={mode === "pie" ? 25 : 40} strokeWidth={mode === "pie" ? 50 : 20}
+              fill="none" stroke={row.color} pathLength="100" strokeDasharray={`${row.percent} 100`}
+              strokeDashoffset={-row.start} onClick={row.select} className="cursor-pointer hover:opacity-75">
+              <title>{row.label} · {row.count} 筆</title>
+            </circle>)}
+          </svg>
+          {mode === "donut" && <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+            <strong className="text-lg">{total.toLocaleString()}</strong><span className="text-xs text-maker-muted">總回覆</span>
+          </div>}
+        </div>}
+        <table aria-label={title} className="w-full min-w-[10rem] flex-1 text-right text-sm tabular-nums">
+          <thead className={mode === "table" ? "bg-stone-50 text-xs text-maker-muted" : "sr-only"}>
+            <tr><th className="p-2 text-left">類別</th>{mode === "bar" && <th aria-hidden="true" />}<th className="p-2">筆數</th><th className="p-2">占比</th></tr>
+          </thead>
+          <tbody>{rows.map(row => <tr key={row.label} className="cursor-pointer hover:bg-blue-50"
+            onClick={row.select}>
+            <th scope="row" className="p-2 text-left font-medium">
+              <button type="button" className="flex w-full items-center gap-2 whitespace-nowrap" aria-label={`篩選${title}：${row.label}`}>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: row.color }} />{row.label}
+              </button>
+            </th>
+            {mode === "bar" && <td aria-hidden="true" className="w-full px-1">
+              <div className="h-3 overflow-hidden rounded-full bg-stone-100">
+                <div className="h-full rounded-full" style={{ backgroundColor: row.color, width: `${row.percent}%` }} />
+              </div>
+            </td>}
+            <td className="whitespace-nowrap p-2 font-semibold">{row.count.toLocaleString()}</td>
+            <td className="p-2 text-maker-muted">{Number(row.percent.toFixed(1))}%</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+  </section>;
 }
