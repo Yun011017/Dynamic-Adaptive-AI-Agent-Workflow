@@ -11,7 +11,19 @@ from app.config import settings
 from app.models import Execution, FormExecutionBinding, FormSource, Goal, Strategy, Workspace
 from app.form_sync import parse_responses, save_responses
 from app.registrations import RegistrationFilters, csv_safe
-from tests import test_platform as fixture
+if __package__:
+    from . import test_platform as fixture
+else:
+    # unittest discover -s tests imports modules without the tests prefix.
+    import test_platform as fixture
+
+
+def setUpModule():
+    fixture.setUpModule()
+
+
+def tearDownModule():
+    fixture.tearDownModule()
 
 
 class RegistrationFilterTests(unittest.TestCase):
@@ -34,10 +46,6 @@ class RegistrationManagementTests(unittest.TestCase):
         fixture.PlatformTests.setUpClass()
         cls.client = fixture.PlatformTests.client
         cls.headers = fixture.PlatformTests.headers
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.PlatformTests.tearDownClass()
 
     def test_legacy_responses_require_execution_attribution(self):
         with fixture.SessionLocal.begin() as db:
