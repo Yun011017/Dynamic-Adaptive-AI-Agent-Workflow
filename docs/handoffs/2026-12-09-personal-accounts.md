@@ -1,10 +1,11 @@
-# 個人帳號與服務設定（開發中）
+# 個人帳號與服務設定
 
 ## 狀態
 
-已實作個人帳號與加密設定，後端功能預設關閉。原本的 Development API key 連線方式仍保留；個人帳號使用獨立的 workspace、帳號密碼與可撤銷的登入工作階段。前端會顯示登入／註冊入口。
-
-2026-12-10 已在本機 8000 通過實際 API 與資料庫驗收：8 字元密碼註冊、登入、登出、key 密文儲存、API 不回傳原值、重新登入後保留設定及移除設定。帳號隔離、過期工作階段與密碼錯誤鎖定測試已通過。瀏覽器控制工具逾時，完整畫面操作驗收仍待完成；前端正式建置已成功。
+- 支援兩種使用方式：個人帳號（註冊／登入，擁有獨立 workspace，使用自己加密保存的 key），以及右上角「連線設定」輸入 `PLATFORM_API_KEY`，使用後端設定好的共用 key。
+- 個人帳號功能由 `PERSONAL_ACCOUNTS_ENABLED` 控制，預設關閉。登入工作階段可撤銷，key 只以密文保存，介面與 API 都不回傳原值。
+- 兩種模式從註冊、登入、儲存 key、建立提案、審核排程到發布 Instagram 的流程都已驗證可用（本機後端 + 本機 worker）。
+- 左側工作流程導覽不放連線設定，只保留右上角的「連線設定」。
 
 ## 設定方式
 
@@ -31,3 +32,19 @@
 4. 以假服務確認策略、貼文、圖片、表單和發布使用對應帳號的設定；缺少個人 key 或 worker 開關不一致時不可回退共用憑證。
 5. 確認原本 Development API key 的共用工作區及既有發布與表單流程仍正常。
 6. 前端檢查註冊、登入、儲存設定、登出及重登入；確認切換帳號不殘留上一個工作區畫面。
+
+### 個人 API 設定欄位對照
+
+- 「Instagram 專業帳號 ID」＝ `META_IG_USER_ID`：要發文的 IG 專業帳號 ID。
+- 「Meta access token」＝ `META_ACCESS_TOKEN`：需包含 Instagram 發布權限。
+- `META_APP_ID` 只用於換發或更新 token，個人設定不需要。
+
+### 測試
+
+- `tests/test_platform.py` 的 `PersonalAccountPublishFlowTests` 以 PostgreSQL 驗證兩種模式從註冊、登入、存 key、建提案、審核到發文（API 與 worker）的完整流程，Meta API 以假回應取代。
+- 單元測試不受本機 `.env` 的 `PERSONAL_ACCOUNTS_ENABLED` 影響，開啟或關閉都應全部通過。
+
+## 待辦
+
+- 合併到 `main` 前，確認 GitHub Repository Variable `PERSONAL_ACCOUNTS_ENABLED=true`，並在 GitHub Secrets 設定與後端相同的 `ACCOUNT_SETTINGS_ENCRYPTION_KEY`。
+- Content Copilot 的模型錯誤目前全部顯示成同一句訊息，之後可區分逾時、key 無效與解密失敗。

@@ -8,6 +8,10 @@ from app.image_generation import generate_image_for_run
 
 class ImageGenerationTests(unittest.TestCase):
     def setUp(self):
+        # Legacy shared-workspace tests must not depend on a local .env enabling accounts.
+        patcher = patch.object(settings, "personal_accounts_enabled", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.db = MagicMock()
         self.db.scalar.side_effect = [SimpleNamespace(id=9, goal_id=4), SimpleNamespace(title='活動', description='背景')]
         self.row = SimpleNamespace(workspace_id=7, agent_model='image-model', input_payload={'strategy_id': 9, 'prompt': '明亮插畫', 'caption': '活動文案', 'image_requirements': '展示作品'})

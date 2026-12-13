@@ -617,7 +617,7 @@ export default function Dashboard() {
       else setImageError("圖片工作完成，但沒有收到圖片，請重試。");
       setImageRun(null);
     } else if (run?.status === "FAILED") {
-      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
+      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : run.error_code?.startsWith("PERSONAL_") && run.error_message ? `圖片生成失敗：${run.error_message}` : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
       setImageRun(null);
     }
   }, [runs, imageRun]);
@@ -653,7 +653,7 @@ export default function Dashboard() {
     if (run?.status === "FAILED") {
       setDraftGenerating(false);
       setDraftGenerationRun(null);
-      setError("內容草稿產生失敗，請檢查 worker 後再重試。");
+      setError(run.error_message ? `內容草稿產生失敗：${run.error_message}` : "內容草稿產生失敗，請檢查 worker 後再重試。");
     }
   }, [runs, draftGenerationRun, selectedStrategy, key, base]);
   useEffect(() => {
@@ -1480,7 +1480,6 @@ export default function Dashboard() {
         <nav className="mt-5 flex flex-wrap gap-2 lg:flex-col">
           {[["#work", "01", "建立策略"], ["#content-drafts", "02", "內容提案"], ["#approval", "03", "人工審核"], ["#schedule", "04", "排程發布"], ["#publication", "05", "發布紀錄"]].map(([href, number, title]) => <a key={href} href={href} className="rounded-xl px-3 py-3 text-sm font-semibold text-stone-700 hover:bg-blue-50 hover:text-maker-blue"><span className="mr-3 font-mono text-xs text-maker-blue">{number}</span>{title}</a>)}
         </nav>
-        <button type="button" onClick={() => setSettings(true)} className="mt-6 w-full rounded-xl border border-maker-line px-3 py-3 text-left text-sm font-semibold text-maker-blue">API 連線設定</button>
       </aside>
       <div className="min-w-0 flex-1">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-3">

@@ -302,8 +302,12 @@ def agent_failure(exc, _depth=0):
         message = str(exc)
         if message.startswith('尚未設定個人服務設定：'):
             return 'PERSONAL_SETTING_MISSING', '請先在個人服務設定中填入所需的 API 金鑰。'
-        if message == '個人帳號工作程序尚未啟用':
-            return 'PERSONAL_WORKER_DISABLED', '個人帳號工作程序尚未啟用，請聯絡管理員。'
+        if message.startswith('個人帳號工作程序尚未啟用'):
+            return 'PERSONAL_WORKER_DISABLED', '執行工作的 worker 尚未啟用個人帳號（PERSONAL_ACCOUNTS_ENABLED），請聯絡管理員。'
+        if message == '個人設定加密尚未設定':
+            return 'PERSONAL_SETTINGS_KEY_MISSING', '執行工作的 worker 尚未設定 ACCOUNT_SETTINGS_ENCRYPTION_KEY，請聯絡管理員。'
+        if message.startswith('無法讀取個人服務設定'):
+            return 'PERSONAL_SETTINGS_UNREADABLE', 'worker 無法解開個人金鑰，請確認 worker 與後端的 ACCOUNT_SETTINGS_ENCRYPTION_KEY 相同。'
         if message.endswith('_API_KEY is not configured for the worker'):
             return 'AGENT_PROVIDER_NOT_CONFIGURED', '執行工作的 worker 尚未設定模型 API 金鑰。'
         if message == 'Agent completed without reading the required form-summary tool':
