@@ -2670,7 +2670,7 @@ export default function Dashboard() {
       }} />}
       {accountSettingsOpen && accountName && <AccountSettings base={normal()} token={key} onClose={() => setAccountSettingsOpen(false)} />}
       {settings && (
-        <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4">
+        <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4" onClick={(event) => { if (event.target === event.currentTarget) setSettings(false); }}>
           <form
             onSubmit={save}
             className="w-full max-w-lg rounded-2xl bg-maker-paper p-6 shadow-2xl"
