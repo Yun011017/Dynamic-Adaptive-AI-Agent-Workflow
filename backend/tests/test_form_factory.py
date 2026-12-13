@@ -16,6 +16,10 @@ from app.schemas import FormGenerateRequest
 
 class FormFactoryTests(unittest.TestCase):
     def setUp(self):
+        # Legacy shared-workspace tests must not depend on a local .env enabling accounts.
+        patcher = patch.object(settings, "personal_accounts_enabled", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.payload = dict(name='活動', goal_id=12,
                             request_id='12345678-1234-4234-8234-123456789abc')
         self.url = 'https://script.google.com/macros/s/test/exec'

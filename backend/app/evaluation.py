@@ -26,6 +26,8 @@ class EvaluationState(TypedDict):
     observations: list[dict]
     evaluation: dict
     strategy_context: NotRequired[dict]
+    workspace_id: NotRequired[int]
+    model_preferences: NotRequired[dict]
 
 
 def evaluate(state: EvaluationState) -> dict:
@@ -104,11 +106,16 @@ def evaluate(state: EvaluationState) -> dict:
 def recommend_next_strategy(state: EvaluationState) -> dict:
     result = state["evaluation"]
     context = state.get("strategy_context")
-    if settings.agent_provider == "local" or not context or result["status"] == "UNABLE_TO_EVALUATE":
+    preferences = state.get("model_preferences") or {}
+    provider = preferences.get("agent_provider", settings.agent_provider)
+    model_name = preferences.get("agent_model", settings.agent_model)
+    if provider == "local" or not context or result["status"] == "UNABLE_TO_EVALUATE":
         return {}
 
     try:
-        model = _model_for(settings.agent_provider, settings.agent_model)
+        model = (_model_for(provider, model_name, state.get("workspace_id"))
+                 if settings.personal_accounts_enabled and state.get("workspace_id") is not None
+                 else _model_for(provider, model_name))
         response = model.invoke([
             SystemMessage(content=(
                 "你是社團活動行銷分析助理。用繁體中文給出一項優先測試的下一輪策略調整，"

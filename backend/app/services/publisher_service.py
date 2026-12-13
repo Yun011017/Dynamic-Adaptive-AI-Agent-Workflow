@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import ExecutionAction, ApprovalRequest
 from app.services.approval_service import ApprovalService
+from app.workspace_credentials import instagram_credentials
 from datetime import datetime, timezone
 
 class InstagramPublisherService:
@@ -42,11 +43,10 @@ class InstagramPublisherService:
 
     @staticmethod
     async def publish_action(db: Session, action: ExecutionAction, approval: ApprovalRequest | None) -> str:
-        oauth_ready = InstagramPublisherService.check_oauth_status()
+        access_token, ig_user_id = instagram_credentials(db, action.workspace_id)
+        oauth_ready = bool(access_token.strip() and ig_user_id.strip())
         ApprovalService.verify_publish_preconditions(approval, action, oauth_valid=oauth_ready)
 
-        access_token = settings.meta_access_token.get_secret_value()
-        ig_user_id = settings.meta_ig_user_id
         api_ver = settings.graph_api_version
 
         meta_payload = action.payload.get("meta_adapter_payload")

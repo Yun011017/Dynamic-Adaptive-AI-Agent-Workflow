@@ -89,7 +89,14 @@ def _run_local(*, goal: str, context: str, constraints: dict, workspace_id: int 
     return result["recommendation"]
 
 
-def _secret_for(provider: str) -> str:
+def _secret_for(provider: str, workspace_id: int | None = None) -> str:
+    if workspace_id is not None and settings.personal_accounts_enabled:
+        from .db import SessionLocal
+        from .workspace_credentials import personal_secret, workspace_is_personal
+        names = {"gemini": "google_api_key", "openai": "openai_api_key", "claude": "anthropic_api_key"}
+        with SessionLocal() as db:
+            if workspace_is_personal(db, workspace_id):
+                return personal_secret(db, workspace_id, names[provider])
     field = {
         "gemini": settings.google_api_key,
         "openai": settings.openai_api_key,
@@ -100,8 +107,8 @@ def _secret_for(provider: str) -> str:
     return field.get_secret_value()
 
 
-def _model_for(provider: str, model_name: str):
-    api_key = _secret_for(provider)
+def _model_for(provider: str, model_name: str, workspace_id: int | None = None):
+    api_key = _secret_for(provider, workspace_id) if workspace_id is not None else _secret_for(provider)
     if provider == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -149,7 +156,7 @@ def _run_model(*, goal: str, context: str, constraints: dict, provider: str, mod
         return {**summary, "observations": observations}
 
     tools = [get_form_summary_tool]
-    model = _model_for(provider, model_name).bind_tools(tools)
+    model = (_model_for(provider, model_name, workspace_id) if settings.personal_accounts_enabled else _model_for(provider, model_name)).bind_tools(tools)
 
     def call_agent(state: MessagesState) -> dict:
         response = model.invoke([

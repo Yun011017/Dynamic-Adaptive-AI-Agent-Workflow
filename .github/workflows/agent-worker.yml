@@ -29,6 +29,9 @@ jobs:
       AGENT_PROVIDER: gemini
       AGENT_MODEL: gemini-3.5-flash-lite
       GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      # Must match the backend setting so personal jobs never use shared keys.
+      PERSONAL_ACCOUNTS_ENABLED: ${{ vars.PERSONAL_ACCOUNTS_ENABLED || 'false' }}
+      ACCOUNT_SETTINGS_ENCRYPTION_KEY: ${{ secrets.ACCOUNT_SETTINGS_ENCRYPTION_KEY }}
       IMAGE_GENERATION_MODEL: ${{ vars.IMAGE_GENERATION_MODEL || 'gemini-3.1-flash-image' }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

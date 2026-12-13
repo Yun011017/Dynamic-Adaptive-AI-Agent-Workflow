@@ -38,15 +38,15 @@ FACTORY_ERRORS = {
 }
 
 
-def call_factory(payload):
-    url = settings.google_forms_factory_url.strip()
-    secret = settings.google_forms_factory_secret
-    if not url or not secret or len(secret.get_secret_value()) < 32:
+def call_factory(payload, *, factory_url=None, factory_secret=None):
+    url = (settings.google_forms_factory_url if factory_url is None else factory_url).strip()
+    secret = settings.google_forms_factory_secret.get_secret_value() if factory_secret is None and settings.google_forms_factory_secret else (factory_secret or "")
+    if not url or len(secret) < 32:
         raise HTTPException(503, '請先設定 Google 表單產生服務，詳見 backend/google_apps_script/README.md')
     validate_url(url)
     if urlsplit(url).query:
         raise HTTPException(503, 'Google 表單產生服務網址不可包含查詢參數')
-    request = Request(url, data=json.dumps({**payload, 'secret': secret.get_secret_value()}).encode(),
+    request = Request(url, data=json.dumps({**payload, 'secret': secret}).encode(),
                       headers={'Content-Type': 'application/json'})
     try:
         with build_opener(GoogleRedirects()).open(request, timeout=60) as response:
@@ -106,8 +106,24 @@ def generate_form(db, workspace_id, data):
         strategy_context = dict(content=strategy.content, rationale=strategy.rationale)
     goal_context = dict(title=goal.title, description=goal.description, constraints=goal.constraints)
     db.rollback()  # Do not hold a database transaction while creating the Google Form.
-    form_spec = generate_form_spec(name=data.name, goal=goal_context, strategy=strategy_context)
-    metadata, sync_url = call_factory(dict(source_id=source_id, name=data.name, form_spec=form_spec))
+    if settings.personal_accounts_enabled:
+        from .workspace_credentials import model_preferences, personal_secret, workspace_is_personal
+        if workspace_is_personal(db, workspace_id):
+            try:
+                factory_url = personal_secret(db, workspace_id, "google_forms_factory_url")
+                factory_secret = personal_secret(db, workspace_id, "google_forms_factory_secret")
+            except RuntimeError:
+                raise HTTPException(503, "請先在個人服務設定中填入 Google 表單服務網址與金鑰。") from None
+            selected_models = model_preferences(db, workspace_id)
+            db.rollback()
+            form_spec = generate_form_spec(name=data.name, goal=goal_context, strategy=strategy_context, workspace_id=workspace_id, provider=selected_models["form_provider"], model_name=selected_models["form_model"])
+            metadata, sync_url = call_factory(dict(source_id=source_id, name=data.name, form_spec=form_spec), factory_url=factory_url, factory_secret=factory_secret)
+        else:
+            form_spec = generate_form_spec(name=data.name, goal=goal_context, strategy=strategy_context)
+            metadata, sync_url = call_factory(dict(source_id=source_id, name=data.name, form_spec=form_spec))
+    else:
+        form_spec = generate_form_spec(name=data.name, goal=goal_context, strategy=strategy_context)
+        metadata, sync_url = call_factory(dict(source_id=source_id, name=data.name, form_spec=form_spec))
     db.scalar(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     existing = db.scalar(select(FormSource).where(FormSource.workspace_id == workspace_id,
                                                   FormSource.source_id == source_id))

@@ -12,7 +12,12 @@ from .services.media_storage import _detect_content_type, _MEDIA_TYPES, _r2_clie
 
 
 def generate_image_for_run(db, row):
-    if not settings.google_api_key or not settings.r2_enabled:
+    from .workspace_credentials import personal_secret, workspace_is_personal
+    if settings.personal_accounts_enabled and workspace_is_personal(db, row.workspace_id):
+        google_api_key = personal_secret(db, row.workspace_id, "google_api_key")
+    else:
+        google_api_key = settings.google_api_key.get_secret_value() if settings.google_api_key else ""
+    if not google_api_key or not settings.r2_enabled:
         raise RuntimeError("Image generation or R2 is not configured")
     strategy = db.scalar(select(Strategy).where(Strategy.id == row.input_payload["strategy_id"], Strategy.workspace_id == row.workspace_id))
     if strategy is None:
@@ -27,7 +32,7 @@ def generate_image_for_run(db, row):
               f"Visual requirements: {row.input_payload.get('image_requirements', '')}\n"
               f"Creative direction: {row.input_payload['prompt']}")
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{row.agent_model}:generateContent"
-    response = httpx.post(endpoint, headers={"x-goog-api-key": settings.google_api_key.get_secret_value()},
+    response = httpx.post(endpoint, headers={"x-goog-api-key": google_api_key},
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "4:5"}}}, timeout=180.0)
     response.raise_for_status()
     candidates = response.json().get("candidates", [])

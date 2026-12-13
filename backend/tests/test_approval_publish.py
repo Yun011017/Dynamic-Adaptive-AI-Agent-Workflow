@@ -23,10 +23,10 @@ class ApprovalAndPublishTests(unittest.TestCase):
         self.assertEqual(payload["post_format"], "reel")
         self.assertEqual(payload["video_urls"], [url])
         payload["scheduled_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-        action = ExecutionAction(id=1, draft_version=1, status="SCHEDULED", content_hash="hash", payload=payload)
+        action = ExecutionAction(id=1, workspace_id=1, draft_version=1, status="SCHEDULED", content_hash="hash", payload=payload)
         approval = ApprovalRequest(status="APPROVED", content_hash="hash")
         db = MagicMock()
-        db.scalar.side_effect = [action, action, approval]
+        db.scalar.side_effect = [action, action, approval, "development"]
         requests = []
 
         def meta_response(request):

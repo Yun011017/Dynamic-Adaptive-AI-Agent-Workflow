@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import FormBindingPanel from "./form-binding-panel";
 import RegistrationManagement from "./registration-management";
+import AccountAccess from "./account-access";
+import AccountSettings from "./account-settings";
 
 const labels = {
   PENDING: "等待 worker",
@@ -401,6 +403,9 @@ export default function Dashboard() {
     process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
   const [base, setBase] = useState(fallback);
   const [key, setKey] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [accountAccessOpen, setAccountAccessOpen] = useState(false);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [runs, setRuns] = useState([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
@@ -574,6 +579,7 @@ export default function Dashboard() {
       savedKey = sessionStorage.getItem("agentApiKey");
     if (savedBase) setBase(savedBase);
     if (savedKey) setKey(savedKey);
+    setAccountName(sessionStorage.getItem("agentAccountName") || "");
   }, []);
   useEffect(() => {
     if (key) loadHistory().catch(() => setConnection(false));
@@ -613,7 +619,7 @@ export default function Dashboard() {
       else setImageError("圖片工作完成，但沒有收到圖片，請重試。");
       setImageRun(null);
     } else if (run?.status === "FAILED") {
-      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
+      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : run.error_code?.startsWith("PERSONAL_") && run.error_message ? `圖片生成失敗：${run.error_message}` : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
       setImageRun(null);
     }
   }, [runs, imageRun]);
@@ -649,7 +655,7 @@ export default function Dashboard() {
     if (run?.status === "FAILED") {
       setDraftGenerating(false);
       setDraftGenerationRun(null);
-      setError("內容草稿產生失敗，請檢查 worker 後再重試。");
+      setError(run.error_message ? `內容草稿產生失敗：${run.error_message}` : "內容草稿產生失敗，請檢查 worker 後再重試。");
     }
   }, [runs, draftGenerationRun, selectedStrategy, key, base]);
   useEffect(() => {
@@ -674,9 +680,8 @@ export default function Dashboard() {
       if (!response.ok) throw new Error();
       sessionStorage.setItem("agentApiBase", normal());
       sessionStorage.setItem("agentApiKey", key);
-      setSettings(false);
-      setConnection(true);
-      await loadHistory();
+      sessionStorage.removeItem("agentAccountName");
+      window.location.reload();
     } catch {
       setError("無法連線後端，請確認 FastAPI URL。 ");
     }
@@ -1468,7 +1473,17 @@ export default function Dashboard() {
   };
 
   return (
-    <main className="mx-auto min-h-screen w-[min(1160px,92vw)] py-10 text-maker-ink">
+    <main className="mx-auto min-h-screen w-[min(1440px,94vw)] py-10 text-maker-ink">
+      <div className="flex flex-col gap-6 lg:flex-row">
+      <aside className="h-fit rounded-2xl border border-maker-line bg-white p-5 lg:sticky lg:top-6 lg:w-56 lg:shrink-0" aria-label="工作流程導覽">
+        <a href="/" className="font-mono text-xs font-bold tracking-widest text-maker-blue">← 返回首頁</a>
+        <h2 className="mt-6 text-lg font-semibold">工作流程</h2>
+        <p className="mt-1 text-sm text-maker-muted">依步驟建立與管理活動</p>
+        <nav className="mt-5 flex flex-wrap gap-2 lg:flex-col">
+          {[["#work", "01", "建立策略"], ["#content-drafts", "02", "內容提案"], ["#approval", "03", "人工審核"], ["#schedule", "04", "排程發布"], ["#publication", "05", "發布紀錄"]].map(([href, number, title]) => <a key={href} href={href} className="rounded-xl px-3 py-3 text-sm font-semibold text-stone-700 hover:bg-blue-50 hover:text-maker-blue"><span className="mr-3 font-mono text-xs text-maker-blue">{number}</span>{title}</a>)}
+        </nav>
+      </aside>
+      <div className="min-w-0 flex-1">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
@@ -1480,6 +1495,13 @@ export default function Dashboard() {
           <span className="font-mono text-xs">
             {connection ? "● 後端已連線" : "● 尚未連線"}
           </span>
+          {accountName ? <>
+            <button type="button" onClick={() => setAccountSettingsOpen(true)} className="rounded-xl bg-blue-50 px-4 py-3 font-semibold text-maker-blue">{accountName}・個人 API 設定</button>
+            <button type="button" onClick={async () => {
+              try { await fetch(`${normal()}/accounts/logout`, { method: "POST", headers: { Authorization: `Bearer ${key}` } }); }
+              finally { sessionStorage.removeItem("agentApiKey"); sessionStorage.removeItem("agentAccountName"); window.location.reload(); }
+            }} className="rounded-xl bg-stone-100 px-4 py-3 font-semibold">登出</button>
+          </> : <button type="button" onClick={() => setAccountAccessOpen(true)} className="rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white">登入／註冊</button>}
           <button
             onClick={() => setSettings(true)}
             className="rounded-xl bg-stone-100 px-4 py-3 font-semibold text-maker-blue"
@@ -1505,7 +1527,7 @@ export default function Dashboard() {
       </nav>
       {workspaceView === "registrations" && <RegistrationManagement apiBase={normal()} apiKey={key} initialGoalId={selectedStrategyRecord?.goal_id} />}
       <div hidden={workspaceView !== "marketing"}>
-      <div className="grid gap-5 lg:grid-cols-[.9fr_1.1fr]">
+      <div id="work" className="grid scroll-mt-6 gap-5 lg:grid-cols-[.9fr_1.1fr]">
         <section className="rounded-2xl border border-maker-line bg-maker-paper p-6 shadow-panel">
           {showForm ? (
             <>
@@ -2450,7 +2472,7 @@ export default function Dashboard() {
       </section>
 
       {/* ======= 加入審核專區控制台 ======= */}
-      <section className="mt-5 rounded-2xl border border-amber-200 bg-amber-50/50 p-6 shadow-panel">
+      <section id="approval" className="mt-5 scroll-mt-6 rounded-2xl border border-amber-200 bg-amber-50/50 p-6 shadow-panel">
         <div className="flex items-center justify-between">
           <div>
             <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-amber-800">
@@ -2513,6 +2535,7 @@ export default function Dashboard() {
       </section>
       {/* ================================= */}
       <section
+        id="schedule"
         className="mt-5 rounded-2xl border border-orange-200 bg-orange-50 p-6 shadow-panel"
         aria-labelledby="schedule-heading"
       >
@@ -2570,6 +2593,7 @@ export default function Dashboard() {
         )}
       </section>
       <section
+        id="publication"
         className="mt-5 rounded-2xl border border-maker-line bg-white p-6 shadow-panel"
         aria-labelledby="publication-heading"
       >
@@ -2651,6 +2675,11 @@ export default function Dashboard() {
         )}
       </section>
       </div>
+      {accountAccessOpen && <AccountAccess base={normal()} onClose={() => setAccountAccessOpen(false)} onLogin={(token, username) => {
+        sessionStorage.setItem("agentApiBase", normal()); sessionStorage.setItem("agentApiKey", token); sessionStorage.setItem("agentAccountName", username);
+        window.location.reload();
+      }} />}
+      {accountSettingsOpen && accountName && <AccountSettings base={normal()} token={key} onClose={() => setAccountSettingsOpen(false)} />}
       {settings && (
         <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4">
           <form
@@ -2694,6 +2723,8 @@ export default function Dashboard() {
           </form>
         </div>
       )}
+      </div>
+      </div>
     </main>
   );
 }

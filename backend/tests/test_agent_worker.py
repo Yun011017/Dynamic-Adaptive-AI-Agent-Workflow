@@ -112,11 +112,13 @@ class AgentWorkerTests(unittest.TestCase):
             self.assertIs(transaction.__exit__.call_args.args[1], error)
 
     def test_other_workspace_does_not_import_configured_source(self):
-        from app.form_sync import sync_once, FormSyncError
-        with patch('app.db.SessionLocal') as session, patch('app.form_sync.fetch_table', return_value=[['test'], [1]]), patch('app.form_sync.save_responses') as save:
-            session.begin.return_value.__enter__.return_value.scalar.return_value = None
-            with self.assertRaises(FormSyncError):
-                sync_once(workspace_id=999)
+        from app.form_sync import sync_once
+        with patch('app.db.SessionLocal') as session, patch('app.form_sync.fetch_table') as fetch, patch('app.form_sync.save_responses') as save:
+            db = session.return_value.__enter__.return_value
+            db.scalars.return_value.all.return_value = []
+            db.scalar.return_value = None
+            self.assertEqual(sync_once(workspace_id=999), dict(read=0, inserted=0, skipped=0))
+            fetch.assert_not_called()
             save.assert_not_called()
 
     def test_content_draft_job_uses_persisted_strategy_and_never_syncs_forms(self):

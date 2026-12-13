@@ -91,12 +91,16 @@ def _provider_failure(exc):
     return '無法連線至表單生成模型，請確認後端模型設定後重試。'
 
 
-def generate_form_spec(*, name, goal, strategy=None):
+def generate_form_spec(*, name, goal, strategy=None, workspace_id=None, provider=None, model_name=None):
     from langchain_core.messages import HumanMessage, SystemMessage
     prompt = dict(form_name=name, goal=goal, strategy=strategy)
     stage = 'model'
     try:
-        model = _model_for(settings.form_llm_provider, settings.form_llm_model)
+        provider = provider or settings.form_llm_provider
+        model_name = model_name or settings.form_llm_model
+        model = (_model_for(provider, model_name, workspace_id)
+                 if settings.personal_accounts_enabled and workspace_id is not None
+                 else _model_for(provider, model_name))
         messages = [
             SystemMessage(content=(
                 '你是活動報名表單設計者。以繁體中文產生表單說明和1至6個與活動相關的額外問題。'

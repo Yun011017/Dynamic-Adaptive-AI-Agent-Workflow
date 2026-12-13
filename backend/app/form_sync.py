@@ -182,6 +182,14 @@ def sync_once(*, workspace_id=None, goal_id=None):
             for key in total:
                 total[key] += counts[key]
         return total
+    if workspace_id is not None:
+        # Never contact a shared legacy source for a personal workspace.
+        with SessionLocal() as db:
+            authorized = db.scalar(select(Workspace.id).where(
+                Workspace.id == workspace_id, Workspace.slug == settings.platform_workspace_slug,
+                Workspace.status == 'active'))
+            if authorized is None:
+                return dict(read=0, inserted=0, skipped=0)
     # Fetch and validate before opening a database transaction.
     responses = parse_responses(fetch_table())
     with SessionLocal.begin() as db:
