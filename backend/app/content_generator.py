@@ -222,3 +222,44 @@ def revise_content_draft_with_agent(
         return ContentDraftAssistantResponse(reply=reply, suggestion=suggestion)
     except Exception as exc:
         raise ContentDraftGenerationError("Content model revision did not match the draft contract") from exc
+
+
+def assistant_model_error(exc: Exception) -> tuple[int, str]:
+    """Map a Content Copilot model failure to a status and a safe, actionable message."""
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        text = str(current)
+        lowered = text.lower()
+        if isinstance(current, RuntimeError):
+            if text.startswith("尚未設定個人服務設定"):
+                return 400, "尚未在個人 API 設定填入所選模型供應商的 API key，請先設定後再試。"
+            if text == "個人設定加密尚未設定":
+                return 503, "後端尚未設定 ACCOUNT_SETTINGS_ENCRYPTION_KEY，無法讀取個人 API key，請聯絡管理員。"
+            if text.startswith("無法讀取個人服務設定"):
+                return 503, "無法解開你儲存的 API key：目前連線的後端加密金鑰與儲存時不同。請確認連線設定的後端網址，或重新儲存 API key。"
+            if text.endswith("_API_KEY is not configured for the worker"):
+                return 503, "後端尚未設定所選模型供應商的 API key，請聯絡管理員。"
+        if any(marker in lowered for marker in ("api key not valid", "api_key_invalid", "invalid x-api-key",
+                                                    "incorrect api key", "invalid api key", "authentication_error")):
+            return 400, "模型 API key 無效，請到個人 API 設定確認或重新儲存 key。"
+        if isinstance(current, TimeoutError) or "timeout" in type(current).__name__.lower() \
+                or "timed out" in lowered or "deadline exceeded" in lowered:
+            return 504, "模型回應逾時（超過 30 秒），請稍後再試，或把要求拆小一點。"
+        status = getattr(current, "status_code", None) or getattr(current, "code", None) \
+            or getattr(getattr(current, "response", None), "status_code", None)
+        try:
+            status = int(status)
+        except (TypeError, ValueError):
+            status = None
+        if status in (401, 403) or "permission_denied" in lowered:
+            return 403, "模型 API key 沒有權限使用這個模型，請確認 key 的權限或更換模型。"
+        if status == 404 or "not_found" in lowered or "is not found" in lowered:
+            return 400, "找不到設定的模型，請到個人 API 設定確認模型名稱。"
+        if status == 429 or "resource_exhausted" in lowered or "quota" in lowered or "rate limit" in lowered:
+            return 429, "模型請求已達額度或速率限制，請稍後再試或確認帳戶額度。"
+        if status in (500, 502, 503, 504):
+            return 503, "模型服務暫時無法使用，請稍後再試。"
+        current = current.__cause__ or current.__context__
+    return 503, "Agent 無法連線至模型服務，請確認網路與模型設定後再試。"

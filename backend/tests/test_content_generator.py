@@ -108,3 +108,38 @@ class ContentGeneratorTests(unittest.TestCase):
         self.assertEqual(result.suggestion.title, "新手 Arduino 工作坊")
         self.assertEqual(result.suggestion.hashtags, ["NTUMaker", "Arduino"])
 
+
+class AssistantModelErrorTests(unittest.TestCase):
+    def test_each_failure_has_its_own_message(self):
+        import httpx
+        from app.content_generator import assistant_model_error
+
+        class ProviderError(Exception):
+            def __init__(self, message, status_code):
+                super().__init__(message)
+                self.status_code = status_code
+
+        def wrapped(inner):
+            try:
+                raise RuntimeError("wrapper") from inner
+            except RuntimeError as outer:
+                return outer
+
+        cases = [
+            (RuntimeError("尚未設定個人服務設定：google_api_key"), 400, "尚未在個人 API 設定"),
+            (RuntimeError("個人設定加密尚未設定"), 503, "ACCOUNT_SETTINGS_ENCRYPTION_KEY"),
+            (RuntimeError("無法讀取個人服務設定，請聯絡管理員"), 503, "無法解開"),
+            (ProviderError("400 INVALID_ARGUMENT API key not valid. Please pass a valid API key.", 400), 400, "API key 無效"),
+            (httpx.ReadTimeout("timed out"), 504, "逾時"),
+            (wrapped(TimeoutError()), 504, "逾時"),
+            (ProviderError("forbidden", 403), 403, "沒有權限"),
+            (ProviderError("models/foo is not found", 404), 400, "模型名稱"),
+            (ProviderError("RESOURCE_EXHAUSTED", 429), 429, "額度"),
+            (ProviderError("unavailable", 503), 503, "暫時無法使用"),
+            (ValueError("something else"), 503, "無法連線至模型服務"),
+        ]
+        for error, status, text in cases:
+            with self.subTest(error=repr(error)):
+                got_status, message = assistant_model_error(error)
+                self.assertEqual(got_status, status)
+                self.assertIn(text, message)

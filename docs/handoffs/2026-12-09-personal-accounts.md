@@ -33,18 +33,7 @@
 5. 確認原本 Development API key 的共用工作區及既有發布與表單流程仍正常。
 6. 前端檢查註冊、登入、儲存設定、登出及重登入；確認切換帳號不殘留上一個工作區畫面。
 
-### 個人 API 設定欄位對照
-
-- 「Instagram 專業帳號 ID」＝ `META_IG_USER_ID`：要發文的 IG 專業帳號 ID。
-- 「Meta access token」＝ `META_ACCESS_TOKEN`：需包含 Instagram 發布權限。
-- `META_APP_ID` 只用於換發或更新 token，個人設定不需要。
-
 ### 測試
 
 - `tests/test_platform.py` 的 `PersonalAccountPublishFlowTests` 以 PostgreSQL 驗證兩種模式從註冊、登入、存 key、建提案、審核到發文（API 與 worker）的完整流程，Meta API 以假回應取代。
 - 單元測試不受本機 `.env` 的 `PERSONAL_ACCOUNTS_ENABLED` 影響，開啟或關閉都應全部通過。
-
-## 待辦
-
-- 合併到 `main` 前，確認 GitHub Repository Variable `PERSONAL_ACCOUNTS_ENABLED=true`，並在 GitHub Secrets 設定與後端相同的 `ACCOUNT_SETTINGS_ENCRYPTION_KEY`。
-- Content Copilot 的模型錯誤目前全部顯示成同一句訊息，之後可區分逾時、key 無效與解密失敗。

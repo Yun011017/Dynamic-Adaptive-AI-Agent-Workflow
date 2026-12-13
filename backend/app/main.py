@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .content_draft_jobs import queue_content_draft_run
-from .content_generator import ContentDraftGenerationError, revise_content_draft_with_agent
+from .content_generator import ContentDraftGenerationError, assistant_model_error, revise_content_draft_with_agent
 from .db import engine, get_db
 from .content_drafts import create_content_draft, create_content_draft_version
 from .evaluation import METRICS, build_evaluation_graph
@@ -585,7 +585,8 @@ def revise_draft_with_agent(action_id: int, data: ContentDraftAssistantRequest, 
         raise HTTPException(502, "Agent 暫時無法完成貼文編修，請稍後再試") from exc
     except Exception as exc:
         logger.exception("Content-draft assistant could not reach the model for action %s", action_id)
-        raise HTTPException(503, "Agent 無法連線至模型服務，請確認網路與 Google API 設定後再試") from exc
+        status, message = assistant_model_error(exc)
+        raise HTTPException(status, message) from exc
 
 
 @app.patch("/content-drafts/{action_id}/schedule", response_model=ContentDraftRead)
