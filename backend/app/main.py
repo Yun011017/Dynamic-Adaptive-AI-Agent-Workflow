@@ -5,8 +5,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, File, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, File, UploadFile, Query, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
@@ -32,6 +32,7 @@ from .models import FormSource
 from .form_sync import FormSyncError
 from .form_factory import generate_form
 from .schemas import FormGenerateRequest
+from .registrations import RegistrationFilters, activity_rows, list_registrations, registration_csv, registration_detail, registration_query, require_activity
 
 app = FastAPI(title="Dynamic Adaptive AI Agent Workflow", version="0.2.0")
 logger = logging.getLogger(__name__)
@@ -220,6 +221,30 @@ def list_strategy_executions(strategy_id: int, db: DB, tenant: Tenant):
 @app.get('/form-sources')
 def get_form_sources(db: DB, tenant: Tenant):
     return list_form_sources(db, tenant)
+
+
+@app.get('/goals/{goal_id}/registrations')
+def get_registrations(goal_id: int, filters: Annotated[RegistrationFilters, Query()], response: Response, db: DB, tenant: Tenant):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return list_registrations(db, tenant, goal_id, filters, page=filters.page, page_size=filters.page_size)
+
+
+@app.get('/goals/{goal_id}/registrations/export')
+def export_registrations(goal_id: int, filters: Annotated[RegistrationFilters, Query()], db: DB, tenant: Tenant):
+    require_activity(db, tenant, goal_id)
+    rows = activity_rows(tenant, goal_id)
+    query = registration_query(rows, filters).order_by(rows.c.submitted_at.desc().nulls_last(), rows.c.id.desc())
+    db.rollback()
+    return StreamingResponse(registration_csv(query), media_type='text/csv; charset=utf-8', headers={
+        'Content-Disposition': f'attachment; filename="activity-{goal_id}-registrations.csv"',
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    })
+
+
+@app.get('/goals/{goal_id}/registrations/{registration_id}')
+def get_registration_detail(goal_id: int, registration_id: int, response: Response, db: DB, tenant: Tenant):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return registration_detail(db, tenant, goal_id, registration_id)
 
 
 @app.get('/form-source-configs')

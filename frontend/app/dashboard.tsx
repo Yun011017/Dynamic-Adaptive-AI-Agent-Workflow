@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import FormBindingPanel from "./form-binding-panel";
+import RegistrationManagement from "./registration-management";
 
 const labels = {
   PENDING: "等待 worker",
@@ -393,6 +394,7 @@ function ApprovalPostDetails({ request }: { request: ApprovalItem }) {
 }
 
 export default function Dashboard() {
+  const [workspaceView, setWorkspaceView] = useState<"marketing" | "registrations">("marketing");
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
 
   const fallback =
@@ -1472,7 +1474,7 @@ export default function Dashboard() {
           <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
             NTU MAKER · AGENT CONSOLE
           </p>
-          <h1 className="mt-2 text-4xl font-semibold">行銷建議工作</h1>
+          <h1 className="mt-2 text-4xl font-semibold">{workspaceView === "registrations" ? "活動報名資料整理" : "行銷建議工作"}</h1>
         </div>
         <div className="flex items-center gap-3">
           <span className="font-mono text-xs">
@@ -1495,6 +1497,14 @@ export default function Dashboard() {
           {feedback}
         </div>
       )}
+      <nav aria-label="工作區切換" className="mb-6 flex gap-2 rounded-xl border border-maker-line bg-white p-1.5">
+        <button type="button" aria-pressed={workspaceView === "marketing"} onClick={() => setWorkspaceView("marketing")}
+          className={`rounded-lg px-5 py-2.5 text-sm font-semibold ${workspaceView === "marketing" ? "bg-maker-blue text-white" : "text-maker-muted"}`}>行銷工作區</button>
+        <button type="button" aria-pressed={workspaceView === "registrations"} onClick={() => setWorkspaceView("registrations")}
+          className={`rounded-lg px-5 py-2.5 text-sm font-semibold ${workspaceView === "registrations" ? "bg-maker-blue text-white" : "text-maker-muted"}`}>報名名單管理</button>
+      </nav>
+      {workspaceView === "registrations" && <RegistrationManagement apiBase={normal()} apiKey={key} initialGoalId={selectedStrategyRecord?.goal_id} />}
+      <div hidden={workspaceView !== "marketing"}>
       <div className="grid gap-5 lg:grid-cols-[.9fr_1.1fr]">
         <section className="rounded-2xl border border-maker-line bg-maker-paper p-6 shadow-panel">
           {showForm ? (
@@ -2640,6 +2650,7 @@ export default function Dashboard() {
           </p>
         )}
       </section>
+      </div>
       {settings && (
         <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4">
           <form

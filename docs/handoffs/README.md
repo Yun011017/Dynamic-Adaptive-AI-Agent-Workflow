@@ -8,6 +8,8 @@
 
 ## 最新狀態
 
+- [2026-12-06｜活動報名資料整理與名單管理](2026-12-06-registration-management.md)：活動名單視覺化、篩選、重複與缺漏提示、完整回覆及 CSV 匯出。
+
 - [2026-11-11｜內容提案、排程審核與影音素材｜交接文件](2026-11-11-content-proposals-scheduling-review-media.md)：內容提案製作、先排程再送審、影音素材契約與發布 API 接手事項。
 - [2026-11-13｜Goal 與 Strategy v1｜交接說明](2026-11-13-goal-strategy-setup.md)：建立 Instagram 工作坊 Goal，完成 Agent Run，並建立 Strategy v1。
 - [2026-11-07｜Agent Strategy 讀取、版本與內容草稿｜交接文件](2026-11-07-agent-strategy-regeneration.md)：完成 Goal 關聯、Strategy v1/v2 重新產生、內容草稿版本關聯與完整驗證。
