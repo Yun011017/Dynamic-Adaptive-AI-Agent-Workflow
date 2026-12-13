@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import AccountSecurity from "./account-security";
 
 const fields = [
   ["google_api_key", "Google Gemini API key"],
@@ -114,6 +115,7 @@ export default function AccountSettings({ base, token, onClose }: { base: string
         <input id={`secret-${name}`} className="input mt-2" type="password" autoComplete="off" placeholder={status[name] ? "••••••••" : ""} value={values[name] || ""} onChange={(event) => setValues((previous) => ({ ...previous, [name]: event.target.value }))} />
         <div className="mt-2 flex gap-3"><button type="button" disabled={!!busy || !values[name]?.trim()} onClick={() => update(name)} className="rounded-lg bg-blue-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">儲存</button>{status[name] && <button type="button" disabled={!!busy} onClick={() => update(name, true)} className="rounded-lg px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-40">移除</button>}</div>
       </div>)}</div>
+      <AccountSecurity base={base} token={token} />
       <button type="button" onClick={onClose} className="mt-6 rounded-xl bg-stone-100 px-5 py-3 font-semibold">關閉</button>
     </div>
   </div>;

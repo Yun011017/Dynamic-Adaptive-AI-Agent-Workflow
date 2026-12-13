@@ -49,6 +49,26 @@ class AccountApiTests(unittest.TestCase):
         self.enabled_patch.stop()
         self.engine.dispose()
 
+    def test_password_change_and_account_closure(self):
+        credentials = {"username": "security.test", "password": "Original123"}
+        result = self.client.post("/accounts/register", json=credentials)
+        headers = {"Authorization": "Bearer " + result.json()["access_token"]}
+        self.client.put("/accounts/me/settings/google_api_key", headers=headers, json={"value": "private"})
+        self.assertEqual(self.client.post("/accounts/me/password", headers=headers, json={"current_password": "Wrong123", "new_password": "Changed123"}).status_code, 400)
+        self.assertEqual(self.client.post("/accounts/me/password", headers=headers, json={"current_password": "Original123", "new_password": "Changed123"}).status_code, 204)
+        self.assertEqual(self.client.get("/accounts/me", headers=headers).status_code, 401)
+        self.assertEqual(self.client.post("/accounts/login", json=credentials).status_code, 401)
+        credentials["password"] = "Changed123"
+        headers = {"Authorization": "Bearer " + self.client.post("/accounts/login", json=credentials).json()["access_token"]}
+        self.assertEqual(self.client.post("/accounts/me/close", headers=headers, json={"current_password": "Changed123", "confirmation": "錯誤"}).status_code, 422)
+        self.assertEqual(self.client.post("/accounts/me/close", headers=headers, json={"current_password": "Changed123", "confirmation": "註銷帳號"}).status_code, 204)
+        self.assertEqual(self.client.get("/accounts/me", headers=headers).status_code, 401)
+        self.assertEqual(self.client.post("/accounts/login", json=credentials).status_code, 401)
+        with self.sessions() as db:
+            self.assertEqual(db.query(WorkspaceSecret).count(), 0)
+            self.assertEqual(db.query(AccountSession).count(), 0)
+            self.assertEqual(db.query(Workspace).one().status, "closed")
+
     def test_registration_requires_valid_encryption_key(self):
         credentials = {"username": "person.test", "password": "long test password"}
         for key in (None, SecretStr("invalid-key")):

@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,33 @@ class AccountCredentials(BaseModel):
 
 class SecretUpdate(BaseModel):
     value: str = Field(min_length=1, max_length=8192)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=8, max_length=1024)
+    new_password: str = Field(min_length=8, max_length=1024)
+
+
+class AccountClosure(BaseModel):
+    current_password: str = Field(min_length=8, max_length=1024)
+    confirmation: Literal["註銷帳號"]
+
+
+def verify_sensitive_action(db: Session, account: Account, password: str):
+    db.refresh(account, with_for_update=True)
+    now = datetime.now(timezone.utc)
+    locked = account.locked_until
+    if locked and (locked.replace(tzinfo=timezone.utc) if locked.tzinfo is None else locked) > now:
+        raise HTTPException(429, "嘗試次數過多，請稍後再試")
+    if not verify_password(password, account.password_hash):
+        account.failed_login_attempts += 1
+        if account.failed_login_attempts >= 5:
+            account.failed_login_attempts = 0
+            account.locked_until = now + timedelta(minutes=15)
+        db.commit()
+        raise HTTPException(400, "目前密碼錯誤")
+    account.failed_login_attempts = 0
+    account.locked_until = None
 
 
 class ModelPreferences(BaseModel):
@@ -181,3 +208,25 @@ def logout(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), d
         if session:
             db.delete(session)
             db.commit()
+
+
+@router.post("/me/password", status_code=204)
+def change_password(data: PasswordChange, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    verify_sensitive_action(db, account, data.current_password)
+    if data.current_password == data.new_password:
+        raise HTTPException(400, "新密碼須與目前密碼不同")
+    account.password_hash = hash_password(data.new_password)
+    db.execute(delete(AccountSession).where(AccountSession.account_id == account.id))
+    db.commit()
+
+
+@router.post("/me/close", status_code=204)
+def close_account(data: AccountClosure, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    verify_sensitive_action(db, account, data.current_password)
+    workspace = db.scalar(select(Workspace).where(Workspace.id == account.workspace_id).with_for_update())
+    workspace.status = "closed"
+    account.password_hash = hash_password(new_session_token())
+    account.model_preferences = {}
+    db.execute(delete(WorkspaceSecret).where(WorkspaceSecret.workspace_id == account.workspace_id))
+    db.execute(delete(AccountSession).where(AccountSession.account_id == account.id))
+    db.commit()

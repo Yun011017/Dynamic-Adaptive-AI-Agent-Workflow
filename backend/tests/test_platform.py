@@ -817,6 +817,14 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in listed.json()], [draft.json()["id"]])
 
     def test_16b_publication_history_is_workspace_wide(self):
+        # Other integration tests publish into development. Use an independent
+        # workspace so this test can assert the complete history exactly.
+        slug = "publication-history-" + secrets.token_hex(8)
+        with SessionLocal.begin() as db:
+            db.add(Workspace(slug=slug, name="Publication history test", status="active"))
+        workspace_patch = patch.object(settings, "platform_workspace_slug", slug)
+        workspace_patch.start()
+        self.addCleanup(workspace_patch.stop)
         first_goal = self.client.post(
             "/goals", headers=self.headers, json={"title": "Published one"}
         ).json()
