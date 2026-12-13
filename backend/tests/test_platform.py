@@ -45,14 +45,40 @@ from app.models import AgentRun, AgentRunCheckpoint, ExecutionAction, Workspace,
 from app.retry import read_with_retry
 
 
+def setUpModule():
+    # Both test classes share this module's engine and schema. Own their
+    # lifecycle here, independent of unittest's alphabetical class order.
+    admin = create_engine(original, poolclass=NullPool, hide_parameters=True)
+    try:
+        with admin.begin() as c:
+            c.execute(text(f'CREATE SCHEMA "{SCHEMA}"'))
+        settings.database_url = test_url
+        settings.migration_database_url = test_url
+        command.upgrade(Config(str(ROOT / "alembic.ini")), "head")
+    except Exception:
+        engine.dispose()
+        with admin.begin() as c:
+            c.execute(text(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
+        raise
+    finally:
+        admin.dispose()
+
+
+def tearDownModule():
+    engine.dispose()
+    assert SCHEMA.startswith("platform_test_") and len(SCHEMA) == 30
+    admin = create_engine(original, poolclass=NullPool, hide_parameters=True)
+    try:
+        with admin.begin() as c:
+            c.execute(text(f'DROP SCHEMA "{SCHEMA}" CASCADE'))
+    finally:
+        admin.dispose()
+
+
 class PlatformTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.admin = create_engine(original, poolclass=NullPool, hide_parameters=True)
-        with cls.admin.begin() as c:
-            c.execute(text(f'CREATE SCHEMA "{SCHEMA}"'))
         cls.config = Config(str(ROOT / "alembic.ini"))
-        command.upgrade(cls.config, "head")
         cls.seed()
         cls.client = TestClient(app)
         cls.headers = {"Authorization": "Bearer integration-test-key"}
@@ -61,15 +87,6 @@ class PlatformTests(unittest.TestCase):
     def seed(cls):
         with engine.begin() as c:
             c.connection.driver_connection.execute((ROOT / "seed.sql").read_text(), prepare=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        engine.dispose()
-        # Only this generated, verified schema is disposable.
-        assert SCHEMA.startswith("platform_test_") and len(SCHEMA) == 30
-        with cls.admin.begin() as c:
-            c.execute(text(f'DROP SCHEMA "{SCHEMA}" CASCADE'))
-        cls.admin.dispose()
 
     def test_01_health_and_auth(self):
         self.assertEqual(self.client.get("/health").json()["database"], "connected")
@@ -800,6 +817,14 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in listed.json()], [draft.json()["id"]])
 
     def test_16b_publication_history_is_workspace_wide(self):
+        # Other integration tests publish into development. Use an independent
+        # workspace so this test can assert the complete history exactly.
+        slug = "publication-history-" + secrets.token_hex(8)
+        with SessionLocal.begin() as db:
+            db.add(Workspace(slug=slug, name="Publication history test", status="active"))
+        workspace_patch = patch.object(settings, "platform_workspace_slug", slug)
+        workspace_patch.start()
+        self.addCleanup(workspace_patch.stop)
         first_goal = self.client.post(
             "/goals", headers=self.headers, json={"title": "Published one"}
         ).json()
@@ -921,7 +946,6 @@ class PersonalAccountPublishFlowTests(unittest.TestCase):
         from pydantic import SecretStr
         from app.accounts import router as accounts_router
         PlatformTests.setUpClass()
-        cls.addClassCleanup(PlatformTests.tearDownClass)
         cls.patches = [
             patch.object(settings, "personal_accounts_enabled", True),
             patch.object(settings, "account_settings_encryption_key", SecretStr(Fernet.generate_key().decode())),

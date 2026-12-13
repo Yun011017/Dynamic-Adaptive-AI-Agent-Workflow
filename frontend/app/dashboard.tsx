@@ -1473,38 +1473,39 @@ export default function Dashboard() {
   };
 
   return (
-    <main className="mx-auto min-h-screen w-[min(1440px,94vw)] py-10 text-maker-ink">
-      <div className="flex flex-col gap-6 lg:flex-row">
-      <aside className="h-fit rounded-2xl border border-maker-line bg-white p-5 lg:sticky lg:top-6 lg:w-56 lg:shrink-0" aria-label="工作流程導覽">
+    <main className="mx-auto min-h-screen w-[calc(100%-1.5rem)] max-w-[1440px] py-4 text-maker-ink sm:w-[94vw] sm:py-8 lg:py-10">
+      <div className="flex flex-col gap-4 sm:gap-6 lg:flex-row">
+      <aside className="h-fit rounded-2xl border border-maker-line bg-white p-4 lg:sticky lg:top-6 lg:w-56 lg:shrink-0 lg:p-5" aria-label="工作流程導覽">
         <a href="/" className="font-mono text-xs font-bold tracking-widest text-maker-blue">← 返回首頁</a>
-        <h2 className="mt-6 text-lg font-semibold">工作流程</h2>
-        <p className="mt-1 text-sm text-maker-muted">依步驟建立與管理活動</p>
-        <nav className="mt-5 flex flex-wrap gap-2 lg:flex-col">
+        <label className="mt-3 block text-sm font-semibold lg:hidden">工作流程<select defaultValue="" className="input mt-2 min-h-11" onChange={event => { const target = document.getElementById(event.target.value); target?.scrollIntoView({behavior: "smooth", block: "start"}); }}><option value="" disabled>選擇要前往的步驟</option>{[["work", "01 建立策略"], ["content-drafts", "02 內容提案"], ["approval", "03 人工審核"], ["schedule", "04 排程發布"], ["publication", "05 發布紀錄"]].map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></label>
+        <h2 className="mt-6 hidden text-lg font-semibold lg:block">工作流程</h2>
+        <p className="mt-1 hidden text-sm text-maker-muted lg:block">依步驟建立與管理活動</p>
+        <nav className="mt-5 hidden gap-2 lg:flex lg:flex-col">
           {[["#work", "01", "建立策略"], ["#content-drafts", "02", "內容提案"], ["#approval", "03", "人工審核"], ["#schedule", "04", "排程發布"], ["#publication", "05", "發布紀錄"]].map(([href, number, title]) => <a key={href} href={href} className="rounded-xl px-3 py-3 text-sm font-semibold text-stone-700 hover:bg-blue-50 hover:text-maker-blue"><span className="mr-3 font-mono text-xs text-maker-blue">{number}</span>{title}</a>)}
         </nav>
       </aside>
       <div className="min-w-0 flex-1">
-      <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
             NTU MAKER · AGENT CONSOLE
           </p>
-          <h1 className="mt-2 text-4xl font-semibold">{workspaceView === "registrations" ? "活動報名資料整理" : "行銷建議工作"}</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">{workspaceView === "registrations" ? "活動報名資料整理" : "行銷建議工作"}</h1>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-xs">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
+          <span className="w-full whitespace-nowrap pb-1 font-mono text-xs lg:w-auto lg:pb-0">
             {connection ? "● 後端已連線" : "● 尚未連線"}
           </span>
           {accountName ? <>
-            <button type="button" onClick={() => setAccountSettingsOpen(true)} className="rounded-xl bg-blue-50 px-4 py-3 font-semibold text-maker-blue">{accountName}・個人 API 設定</button>
+            <button type="button" onClick={() => setAccountSettingsOpen(true)} className="min-h-11 min-w-0 flex-1 rounded-xl bg-blue-50 px-3 py-3 text-sm font-semibold text-maker-blue lg:flex-none"><span className="block truncate">{accountName}</span><span className="block whitespace-nowrap text-xs">個人 API 設定</span></button>
             <button type="button" onClick={async () => {
               try { await fetch(`${normal()}/accounts/logout`, { method: "POST", headers: { Authorization: `Bearer ${key}` } }); }
               finally { sessionStorage.removeItem("agentApiKey"); sessionStorage.removeItem("agentAccountName"); window.location.reload(); }
-            }} className="rounded-xl bg-stone-100 px-4 py-3 font-semibold">登出</button>
+            }} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-stone-100 px-3 py-3 text-sm font-semibold">登出</button>
           </> : <button type="button" onClick={() => setAccountAccessOpen(true)} className="rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white">登入／註冊</button>}
           <button
             onClick={() => setSettings(true)}
-            className="rounded-xl bg-stone-100 px-4 py-3 font-semibold text-maker-blue"
+            className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-stone-100 px-3 py-3 text-sm font-semibold text-maker-blue"
           >
             連線設定
           </button>
@@ -1528,7 +1529,7 @@ export default function Dashboard() {
       {workspaceView === "registrations" && <RegistrationManagement apiBase={normal()} apiKey={key} initialGoalId={selectedStrategyRecord?.goal_id} />}
       <div hidden={workspaceView !== "marketing"}>
       <div id="work" className="grid scroll-mt-6 gap-5 lg:grid-cols-[.9fr_1.1fr]">
-        <section className="rounded-2xl border border-maker-line bg-maker-paper p-6 shadow-panel">
+        <section className="min-w-0 rounded-2xl border border-maker-line bg-maker-paper p-4 shadow-panel sm:p-6">
           {showForm ? (
             <>
               <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
@@ -1647,12 +1648,12 @@ export default function Dashboard() {
               </form>
             </>
           ) : (
-            <div className="grid min-h-64 place-items-center text-center">
+            <div className="grid min-h-48 place-items-center py-3 text-center sm:min-h-64">
               <div>
                 <p className="font-mono text-xs text-maker-blue">WORK QUEUED</p>
                 <h2 className="text-2xl">工作已建立</h2>
                 <p className="text-maker-muted">
-                  結果會顯示在右側歷史紀錄，完成後自動帶你查看。
+                  結果會顯示在策略工作紀錄，完成後自動帶你查看。
                 </p>
                 <button
                   onClick={() => setShowForm(true)}
@@ -2681,7 +2682,7 @@ export default function Dashboard() {
       }} />}
       {accountSettingsOpen && accountName && <AccountSettings base={normal()} token={key} onClose={() => setAccountSettingsOpen(false)} />}
       {settings && (
-        <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4">
+        <div className="fixed inset-0 grid place-items-center bg-maker-ink/40 p-4" onClick={(event) => { if (event.target === event.currentTarget) setSettings(false); }}>
           <form
             onSubmit={save}
             className="w-full max-w-lg rounded-2xl bg-maker-paper p-6 shadow-2xl"
