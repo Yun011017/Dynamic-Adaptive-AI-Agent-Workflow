@@ -11,6 +11,15 @@ from app.agent_runner import _secret_for
 
 
 class WorkspaceCredentialsTests(unittest.TestCase):
+    def test_shared_image_provider_follows_server_configuration(self):
+        from app.workspace_credentials import model_preferences
+        with patch("app.workspace_credentials.settings.personal_accounts_enabled", False), \
+             patch("app.workspace_credentials.settings.image_generation_provider", "openai"), \
+             patch("app.workspace_credentials.settings.image_generation_model", "gpt-image-example"):
+            preferences = model_preferences(None, 1)
+        self.assertEqual(preferences["image_provider"], "openai")
+        self.assertEqual(preferences["image_model"], "gpt-image-example")
+
     def test_personal_credentials_are_loaded_for_the_workspace(self):
         key = Fernet.generate_key().decode()
         db = Mock()

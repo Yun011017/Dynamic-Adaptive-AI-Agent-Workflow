@@ -116,6 +116,7 @@ def workspace_models(db: Session, tenant: int) -> dict:
         return model_preferences(db, tenant)
     return {"agent_provider": settings.agent_provider, "agent_model": settings.agent_model,
             "form_provider": settings.form_llm_provider, "form_model": settings.form_llm_model,
+            "image_provider": settings.image_generation_provider,
             "image_model": settings.image_generation_model}
 
 

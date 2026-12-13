@@ -17,6 +17,7 @@ def model_preferences(db, workspace_id: int) -> dict:
         return ModelPreferences(**(account.model_preferences or {})).model_dump()
     return {"agent_provider": settings.agent_provider, "agent_model": settings.agent_model,
             "form_provider": settings.form_llm_provider, "form_model": settings.form_llm_model,
+            "image_provider": settings.image_generation_provider,
             "image_model": settings.image_generation_model}
 
 

@@ -185,12 +185,14 @@ function Field({ label, children }) {
 }
 
 function InstagramPostPreview({
+  accountLabel = "NTUMaker",
   caption,
   hashtags,
   imageUrls,
   videoUrls,
   postFormat,
 }: {
+  accountLabel?: string;
   caption: string;
   hashtags: string[];
   imageUrls: string[];
@@ -314,7 +316,7 @@ function InstagramPostPreview({
           )}
         </div>
         <div className="space-y-2 p-4">
-          <p className="m-0 text-sm font-semibold text-maker-ink">NTUMaker</p>
+          <p className="m-0 break-words text-sm font-semibold text-maker-ink">{accountLabel}</p>
           <p className="m-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-6 text-maker-ink">
             {caption.trim() || "貼文文案會顯示在這裡。"}
           </p>
@@ -337,7 +339,7 @@ function proposalVersion(draft: Pick<ContentDraft, "draft_version"> & {
   return `v${major}.${draft.draft_version}`;
 }
 
-function ApprovalPostDetails({ request }: { request: ApprovalItem }) {
+function ApprovalPostDetails({ request, accountLabel }: { request: ApprovalItem; accountLabel?: string }) {
   const payload = request.action_payload;
   const scheduledAt = payload?.scheduled_at;
   const version = proposalVersion({ draft_version: request.draft_version, payload });
@@ -383,6 +385,7 @@ function ApprovalPostDetails({ request }: { request: ApprovalItem }) {
         <div className="break-words">
           <h3 className="mb-2 mt-0 text-sm font-semibold">完整文案與素材預覽</h3>
           <InstagramPostPreview
+            accountLabel={accountLabel}
             caption={payload?.caption || ""}
             hashtags={payload?.hashtags || []}
             imageUrls={payload?.image_urls || []}
@@ -619,7 +622,15 @@ export default function Dashboard() {
       else setImageError("圖片工作完成，但沒有收到圖片，請重試。");
       setImageRun(null);
     } else if (run?.status === "FAILED") {
-      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : run.error_code?.startsWith("PERSONAL_") && run.error_message ? `圖片生成失敗：${run.error_message}` : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
+      const imageErrors: Record<string, string> = {
+        IMAGE_QUOTA_EXCEEDED: "圖片生成額度或請求次數已達限制，請確認圖片供應商的額度後再試。",
+        AGENT_MODEL_NOT_FOUND: "無法存取所選圖片模型：請到個人 API 設定重新取得模型清單，確認模型名稱與此 API key 的使用權限。",
+        AGENT_PROVIDER_AUTH_FAILED: "圖片供應商的 API key 無效，請更新個人 API 設定。",
+        AGENT_PROVIDER_FORBIDDEN: "圖片模型存取被拒絕，請確認 API key 與模型權限。",
+        AGENT_PROVIDER_RATE_LIMITED: "圖片供應商的速率或配額已達限制，請確認用量後重試。",
+        AGENT_TIMEOUT: "圖片生成請求逾時，請稍後再試。",
+      };
+      setImageError(imageErrors[run.error_code] || (run.error_code?.startsWith("PERSONAL_") && run.error_message ? `圖片生成失敗：${run.error_message}` : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。"));
       setImageRun(null);
     }
   }, [runs, imageRun]);
@@ -889,14 +900,20 @@ export default function Dashboard() {
     if (uniqueDraftImageUrls.length !== draftImageUrls.length) {
       return setError("圖片網址不可重複，請填寫不同的公開 HTTPS 圖片網址。");
     }
+    if (draftForm.postFormat === "image_carousel" && draftImageUrls.length === 1) {
+      return setError("目前選擇多張圖片輪播，但只有一張圖片。請改選「單張圖片貼文」，或再加入至少一張不同圖片，才能建立新版本。");
+    }
     setDraftSaving(true);
     setError("");
+    const saveController = new AbortController();
+    const saveTimeout = window.setTimeout(() => saveController.abort(), 30_000);
     try {
       const path = editingDraft
         ? `/content-drafts/${editingDraft.id}/versions`
         : `/strategies/${selectedStrategy}/content-drafts`;
       const draft = await call(path, {
         method: "POST",
+        signal: saveController.signal,
         body: JSON.stringify({
           channel: "instagram",
           title: draftForm.title.trim(),
@@ -941,14 +958,15 @@ export default function Dashboard() {
       }
       // 建立新版本時，後端會將同一提案下所有舊的可操作版本都標為
       // SUPERSEDED；從歷史版本回復時不可只在前端更新目前那一張卡片。
-      await refreshDrafts();
+      refreshDrafts().catch(() => setError("提案已儲存，但清單更新失敗，請按重新整理查看；不要重複建立版本。"));
       loadScheduledDrafts().catch(() => setScheduledDrafts([]));
       setFeedback(
         editingDraft ? "已建立新的內容提案版本。" : "內容提案已儲存。",
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "無法建立內容草稿。");
+      setError(saveController.signal.aborted ? "儲存等待超過 30 秒，結果尚未確認。請先重新整理提案清單，確認是否已有新版本，再決定是否重試。" : cause instanceof Error ? cause.message : "無法建立內容草稿。");
     } finally {
+      window.clearTimeout(saveTimeout);
       setDraftSaving(false);
     }
   }
@@ -2309,6 +2327,8 @@ export default function Dashboard() {
                     此提案已成功發布，內容保留供查看；如需發布新貼文，請新增內容提案。
                   </p>
                 ) : (
+                  <>
+                  {error && <p role="alert" className="text-sm leading-6 text-red-700">{error}</p>}
                   <button
                     disabled={draftSaving}
                     className="w-full rounded-xl bg-maker-blue px-4 py-3 font-semibold text-white transition hover:bg-[#244e83] disabled:cursor-not-allowed disabled:opacity-50"
@@ -2319,8 +2339,10 @@ export default function Dashboard() {
                         ? "建立新版本"
                         : "儲存內容提案"}
                   </button>
+                  </>
                 )}
                 <InstagramPostPreview
+                  accountLabel={accountName || "NTUMaker"}
                   caption={draftForm.caption}
                   hashtags={draftForm.hashtags.split(/[\s,，]+/).filter(Boolean)}
                   imageUrls={draftImageUrls}
@@ -2496,7 +2518,7 @@ export default function Dashboard() {
                 key={req.id}
                 className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm"
               >
-                <ApprovalPostDetails request={req} />
+                <ApprovalPostDetails request={req} accountLabel={accountName || "NTUMaker"} />
                 <div className="mt-4 flex gap-2">
                   <button
                     type="button"
