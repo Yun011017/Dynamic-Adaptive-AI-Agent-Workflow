@@ -33,6 +33,11 @@ from .form_sync import FormSyncError
 from .form_factory import generate_form
 from .schemas import FormGenerateRequest
 from .registrations import RegistrationFilters, activity_rows, list_registrations, registration_csv, registration_detail, registration_query, require_activity
+from .confirmation_email import (
+    ConfirmationEmailDraftRequest,
+    generate_confirmation_email_draft,
+    list_confirmation_recipients,
+)
 
 app = FastAPI(title="Dynamic Adaptive AI Agent Workflow", version="0.2.0")
 logger = logging.getLogger(__name__)
@@ -255,6 +260,19 @@ def get_registrations(goal_id: int, filters: Annotated[RegistrationFilters, Quer
     response.headers['Cache-Control'] = 'private, no-store'
     return list_registrations(db, tenant, goal_id, filters, page=filters.page, page_size=filters.page_size)
 
+@app.get("/goals/{goal_id}/confirmation-recipients")
+def get_confirmation_recipients(goal_id: int, db: DB, tenant: Tenant, ready_only: bool = True):
+    return list_confirmation_recipients(db, tenant, goal_id, ready_only=ready_only)
+
+
+@app.post("/goals/{goal_id}/confirmation-email-draft")
+def create_confirmation_email_draft(
+    goal_id: int,
+    payload: ConfirmationEmailDraftRequest,
+    db: DB,
+    tenant: Tenant,
+):
+    return generate_confirmation_email_draft(db, tenant, goal_id, payload)
 
 @app.get('/goals/{goal_id}/registrations/export')
 def export_registrations(goal_id: int, filters: Annotated[RegistrationFilters, Query()], db: DB, tenant: Tenant):

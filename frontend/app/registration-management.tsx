@@ -13,6 +13,14 @@ type Summary = { total: number; ready: number; review: number; not_attending: nu
   invalid: number; members: number; non_members: number; membership_unknown: number; attending: number; attendance_unknown: number };
 type Result = { items: Registration[]; total: number; page: number; page_size: number; summary: Summary; sources: Source[] };
 type Detail = Registration & { answers: Record<string, string | number | boolean | null> };
+
+type RecipientData = {
+  count: number;
+  skipped_missing_email: number;
+  bcc_string: string;
+  recipients: { id: number; respondent_name: string; email: string; department_grade: string }[];
+};
+
 const emptyFilters = { q: "", source_id: "", membership: "all", attendance: "all", issue: "all", from_date: "", to_date: "" };
 const statusText = { ready: "可用名單", review: "待確認", not_attending: "不參加" };
 const statusColor = { ready: "bg-emerald-50 text-emerald-800", review: "bg-amber-50 text-amber-900", not_attending: "bg-stone-100 text-stone-600" };
@@ -41,6 +49,58 @@ export default function RegistrationManagement({ apiBase, apiKey, initialGoalId 
   const [detailError, setDetailError] = useState("");
   const actions = useRef<AbortController | null>(null);
   const base = apiBase.replace(/\/$/, "");
+
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [recipients, setRecipients] = useState<RecipientData | null>(null);
+  const [recipientsLoading, setRecipientsLoading] = useState(false);
+  const [eventTime, setEventTime] = useState("");
+  const [eventLocation, setEventLocation] = useState("");
+  const [extraNotes, setExtraNotes] = useState("");
+  const [draftSubject, setDraftSubject] = useState("");
+  const [draftBody, setDraftBody] = useState("");
+  const [draftLoading, setDraftLoading] = useState(false);
+
+  async function openEmailAssistant() {
+    if (!goalId) return;
+    setEmailOpen(true);
+    setRecipientsLoading(true);
+    setActionError("");
+    try {
+      const res = await api(`/goals/${goalId}/confirmation-recipients?ready_only=true`);
+      setRecipients(await res.json());
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : "無法載入收件者清單");
+    } finally {
+      setRecipientsLoading(false);
+    }
+  }
+
+  async function generateEmailDraft() {
+    if (!goalId) return;
+    setDraftLoading(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const res = await api(`/goals/${goalId}/confirmation-email-draft`, {
+        method: "POST",
+        body: JSON.stringify({ event_time: eventTime, event_location: eventLocation, extra_notes: extraNotes }),
+      });
+      const result = await res.json();
+      setDraftSubject(result.subject || "");
+      setDraftBody(result.body || "");
+      setNotice("Agent 已產生報名成功確認信草稿，請檢視微調後複製發送。");
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : "無法產生確認信草稿");
+    } finally {
+      setDraftLoading(false);
+    }
+  }
+
+  async function copyText(text: string, label: string) {
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    setNotice(`已複製「${label}」至剪貼簿，可直接貼入 Gmail。`);
+  }
 
   async function api(path: string, options: RequestInit = {}) {
     const response = await fetch(`${base}${path}`, { ...options, cache: "no-store",
@@ -193,7 +253,7 @@ export default function RegistrationManagement({ apiBase, apiKey, initialGoalId 
 
     <label className="block max-w-xl text-sm font-semibold">活動
       <select aria-label="選擇名單活動" className="input mt-2" value={goalId} disabled={goalsLoading || !!action || !apiKey}
-        onChange={(event) => { setGoalId(event.target.value); setData(null); setFilters(emptyFilters); setQuery(""); setPage(1); setNotice(""); setActionError(""); }}>
+        onChange={(event) => { setGoalId(event.target.value); setData(null); setFilters(emptyFilters); setQuery(""); setPage(1); setNotice(""); setActionError(""); setEmailOpen(false); setRecipients(null); setDraftSubject(""); setDraftBody("");}}>
         <option value="">{goalsLoading ? "載入活動中…" : "請選擇活動"}</option>
         {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
       </select>
@@ -228,13 +288,16 @@ export default function RegistrationManagement({ apiBase, apiKey, initialGoalId 
           { label: "未知", count: summary.attendance_unknown, color: "bg-amber-300", select: () => filter("attendance", "unknown") }]} />
       </div>
       <div className="rounded-2xl border border-maker-line bg-white p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="m-0 text-sm font-semibold">資料檢查</h3>
-          <button type="button" onClick={() => exportCsv(true)} disabled={loading || !!action || !summary.ready}
-            className="rounded-xl bg-emerald-700 px-4 py-2 text-sm text-white disabled:opacity-40">
-            匯出全活動可用名單 CSV（{summary.ready} 筆）
-          </button>
-        </div>
+        <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={openEmailAssistant} disabled={loading || !!action || !summary.ready}
+              className="rounded-xl border border-maker-blue bg-blue-50 px-4 py-2 text-sm font-medium text-maker-blue disabled:opacity-40">
+              準備報名確認信（{summary.ready} 人）
+            </button>
+            <button type="button" onClick={() => exportCsv(true)} disabled={loading || !!action || !summary.ready}
+              className="rounded-xl bg-emerald-700 px-4 py-2 text-sm text-white disabled:opacity-40">
+              匯出全活動可用名單 CSV（{summary.ready} 筆）
+            </button>
+          </div>
         <div className="my-3 grid gap-3 md:grid-cols-3">
           {[
             { key: "duplicate", label: "疑似重複", color: "bg-amber-500" },
@@ -257,6 +320,84 @@ export default function RegistrationManagement({ apiBase, apiKey, initialGoalId 
         <p className="m-0 text-xs leading-6 text-maker-muted">統計以全活動已同步回覆為準，同一筆可能有多項提示。點選提示可搭配下方條件篩選，再點一次可取消。系統會保留同名回覆，請核對後再使用。</p>
       </div>
     </>}
+    
+    {emailOpen && goalId && (
+      <section aria-label="報名成功確認信助手" className="space-y-4 rounded-2xl border border-maker-blue bg-white p-5 shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="m-0 text-lg font-semibold">報名成功確認信助手（人工複製發送）</h3>
+            <p className="m-0 mt-1 text-xs text-maker-muted">由系統整理去重後的可用名單，並由 Agent 協助撰寫信件，請複製後貼入 Gmail 密件副本（Bcc）發送。</p>
+          </div>
+          <button type="button" onClick={() => setEmailOpen(false)} className="rounded-lg border px-3 py-1 text-sm">收合</button>
+        </div>
+
+        {/* 1. 收件者清單 (Bcc) */}
+        <div className="rounded-xl bg-stone-50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold">
+              1. 收件者清單（可用名單去重：{recipientsLoading ? "載入中…" : `${recipients?.count ?? 0} 位`}）
+            </span>
+            <button type="button" disabled={!recipients?.bcc_string}
+              onClick={() => copyText(recipients?.bcc_string || "", "密件副本收件者清單")}
+              className="rounded-lg bg-maker-blue px-3 py-1.5 text-xs text-white disabled:opacity-40">
+              一鍵複製所有 Email（貼入 Gmail 密件副本）
+            </button>
+          </div>
+          {recipients && recipients.skipped_missing_email > 0 && (
+            <p className="mb-0 mt-1 text-xs text-amber-800">注意：另有 {recipients.skipped_missing_email} 筆可用名單未填寫有效 Email，已自動略過。</p>
+          )}
+          <textarea readOnly rows={2} className="input mt-2 font-mono text-xs"
+            value={recipients?.bcc_string || (recipientsLoading ? "讀取中…" : "尚無有效 Email")} />
+        </div>
+
+        {/* 2. 補充活動資訊與 Agent 生成 */}
+        <div className="space-y-3 rounded-xl border border-maker-line p-4">
+          <p className="m-0 text-sm font-semibold">2. 補充活動行前資訊（選填，避免 Agent 猜測時間地點）</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-xs">活動時間
+              <input className="input mt-1" placeholder="例：2026/12/20 (日) 14:00 - 17:00"
+                value={eventTime} onChange={(e) => setEventTime(e.target.value)} />
+            </label>
+            <label className="text-xs">活動地點
+              <input className="input mt-1" placeholder="例：台大博雅教學館 201 教室"
+                value={eventLocation} onChange={(e) => setEventLocation(e.target.value)} />
+            </label>
+          </div>
+          <label className="block text-xs">其他行前提醒（攜帶物品、報到方式、聯絡人等）
+            <input className="input mt-1" placeholder="例：請自備筆電並提前安裝 Arduino IDE，現場備有茶水。"
+              value={extraNotes} onChange={(e) => setExtraNotes(e.target.value)} />
+          </label>
+          <button type="button" onClick={generateEmailDraft} disabled={draftLoading}
+            className="rounded-xl bg-maker-blue px-4 py-2 text-sm text-white disabled:opacity-40">
+            {draftLoading ? "Agent 撰寫中…" : "請 Agent 撰寫確認信"}
+          </button>
+        </div>
+
+        {/* 3. 可編輯草稿與一鍵複製 */}
+        <div className="space-y-3">
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold">信件主旨</label>
+              <button type="button" disabled={!draftSubject} onClick={() => copyText(draftSubject, "信件主旨")}
+                className="text-xs text-maker-blue underline disabled:opacity-40">複製主旨</button>
+            </div>
+            <input className="input mt-1" value={draftSubject} onChange={(e) => setDraftSubject(e.target.value)}
+              placeholder="點擊上方「請 Agent 撰寫確認信」自動產生，或直接輸入…" />
+          </div>
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold">信件內文</label>
+              <button type="button" disabled={!draftBody} onClick={() => copyText(draftBody, "信件內文")}
+                className="text-xs text-maker-blue underline disabled:opacity-40">複製內文</button>
+            </div>
+            <textarea rows={10} className="input mt-1 whitespace-pre-wrap text-sm"
+              value={draftBody} onChange={(e) => setDraftBody(e.target.value)}
+              placeholder="Agent 產生的確認信內文將顯示於此，可人工微調後複製貼至 Gmail…" />
+          </div>
+        </div>
+      </section>
+    )}
+
 
     {goalId && apiKey && <div className="rounded-2xl border border-maker-line bg-maker-paper p-5">
       <div className="grid gap-3 md:grid-cols-3 lg:grid-cols-4">
