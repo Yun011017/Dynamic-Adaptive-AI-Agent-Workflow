@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AccountSecurity from "./account-security";
+import ModelPicker from "./model-picker";
 
 const fields = [
   ["google_api_key", "Google Gemini API key"],
@@ -38,7 +39,7 @@ export default function AccountSettings({ base, token, onClose }: { base: string
       setCopyingScript(false);
     }
   }
-  const [models, setModels] = useState({ agent_provider: "gemini", agent_model: "gemini-3.5-flash-lite", form_provider: "gemini", form_model: "gemini-3.5-flash-lite", image_model: "gemini-3.1-flash-image" });
+  const [models, setModels] = useState({ agent_provider: "gemini", agent_model: "gemini-3.5-flash-lite", form_provider: "gemini", form_model: "gemini-3.5-flash-lite", image_provider: "gemini", image_model: "gemini-3.1-flash-image" });
   const api = `${base.replace(/\/$/, "")}/accounts/me/settings`;
   const unavailable = "目前連線的後端未啟用個人帳號設定。請在連線設定確認後端網址，並重新登入。";
 
@@ -95,7 +96,7 @@ export default function AccountSettings({ base, token, onClose }: { base: string
       <p className="mt-2 text-sm leading-6 text-stone-600">只需設定會使用的服務。儲存後不會再次顯示金鑰；輸入新值可更新。</p>
       {helpOpen && <section id="service-key-help" aria-labelledby="service-key-help-title" className="mt-5 space-y-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-stone-700">
         <div className="flex items-start justify-between gap-3"><h3 id="service-key-help-title" className="font-semibold text-blue-900">服務金鑰怎麼取得？</h3><button type="button" onClick={() => setHelpOpen(false)} className="shrink-0 text-blue-800 underline">收合說明</button></div>
-        <p>只填會使用的服務。模型名稱需搭配所選供應商及帳號可使用的模型；圖片生成目前使用 Gemini。</p>
+        <p>只填會使用的服務。模型名稱需搭配所選供應商及帳號可使用的模型；圖片可選 Gemini 或 OpenAI。</p>
         <details><summary className="cursor-pointer font-semibold">Google Gemini API key</summary><p className="mt-2">登入 <a className="text-blue-800 underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio（另開分頁）</a>，在 API keys 頁面建立金鑰，選擇或建立 Google Cloud 專案，再複製金鑰到 Gemini 欄位。可用模型與額度依專案設定為準。</p></details>
         <details><summary className="cursor-pointer font-semibold">OpenAI API key</summary><p className="mt-2">登入 <a className="text-blue-800 underline" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API Platform（另開分頁）</a>，選擇專案，在 API keys 建立 secret key 並複製到 OpenAI 欄位。API 使用額度與 ChatGPT 訂閱分開管理。</p></details>
         <details><summary className="cursor-pointer font-semibold">Anthropic API key</summary><p className="mt-2">依 <a className="text-blue-800 underline" href="https://platform.claude.com/docs/en/get-api-key" target="_blank" rel="noopener noreferrer">Claude 官方金鑰說明（另開分頁）</a> 登入 Console，在 API keys 建立金鑰，複製到 Anthropic 欄位。策略或表單供應商選 Anthropic 時，請搭配可用的 Claude 模型名稱。</p></details>
@@ -106,8 +107,11 @@ export default function AccountSettings({ base, token, onClose }: { base: string
       <form onSubmit={saveModels} className="mt-6 space-y-3 rounded-xl bg-stone-50 p-4">
         <h3 className="font-semibold">AI 模型選擇</h3>
         {([ ["agent_provider", "策略與文案供應商"], ["form_provider", "表單供應商"] ] as const).map(([name, label]) => <label key={name} className="block text-sm font-semibold">{label}<select className="input mt-1" value={models[name]} onChange={(event) => setModels((previous) => ({ ...previous, [name]: event.target.value }))}><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Anthropic</option></select></label>)}
-        {([ ["agent_model", "策略與文案模型"], ["form_model", "表單模型"], ["image_model", "圖片模型（Gemini）"] ] as const).map(([name, label]) => <label key={name} className="block text-sm font-semibold">{label}<input required maxLength={120} className="input mt-1" value={models[name]} onChange={(event) => setModels((previous) => ({ ...previous, [name]: event.target.value }))} /></label>)}
-        <p className="text-xs leading-5 text-stone-600">請填入所選供應商可使用的模型名稱，並在下方設定對應的 API key。</p>
+        <label className="block text-sm font-semibold">圖片供應商<select className="input mt-1" value={models.image_provider} onChange={e => setModels(previous => ({...previous, image_provider: e.target.value, image_model: ""}))}><option value="gemini">Gemini</option><option value="openai">OpenAI</option></select></label>
+        <ModelPicker base={base} token={token} provider={models.agent_provider} value={models.agent_model} onChange={value => setModels(previous => ({...previous, agent_model: value}))} label="策略與文案模型" />
+        <ModelPicker base={base} token={token} provider={models.form_provider} value={models.form_model} onChange={value => setModels(previous => ({...previous, form_model: value}))} label="表單模型" />
+        <ModelPicker base={base} token={token} provider={models.image_provider || "gemini"} purpose="image" value={models.image_model} onChange={value => setModels(previous => ({...previous, image_model: value}))} label="圖片模型" />
+        <p className="text-xs leading-5 text-stone-600">請先儲存對應供應商的 API key，再重新取得模型。清單來自供應商 API；是否支援工具呼叫或圖片生成仍依模型能力及帳號權限而定。</p>
         <button type="submit" disabled={!!busy} className="rounded-lg bg-blue-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">儲存模型設定</button>
       </form>
       <div className="mt-6 space-y-5">{fields.map(([name, label]) => <div key={name} className="border-t border-stone-100 pt-4">

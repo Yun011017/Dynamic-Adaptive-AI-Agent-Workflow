@@ -13,10 +13,14 @@ from .services.media_storage import _detect_content_type, _MEDIA_TYPES, _r2_clie
 
 def generate_image_for_run(db, row):
     from .workspace_credentials import personal_secret, workspace_is_personal
+    provider = getattr(row, "agent_provider", "gemini")
+    if provider not in ("gemini", "openai"):
+        raise ValueError("Unsupported image provider")
     if settings.personal_accounts_enabled and workspace_is_personal(db, row.workspace_id):
-        google_api_key = personal_secret(db, row.workspace_id, "google_api_key")
+        google_api_key = personal_secret(db, row.workspace_id, "google_api_key" if provider == "gemini" else "openai_api_key")
     else:
-        google_api_key = settings.google_api_key.get_secret_value() if settings.google_api_key else ""
+        secret = settings.google_api_key if provider == "gemini" else settings.openai_api_key
+        google_api_key = secret.get_secret_value() if secret else ""
     if not google_api_key or not settings.r2_enabled:
         raise RuntimeError("Image generation or R2 is not configured")
     strategy = db.scalar(select(Strategy).where(Strategy.id == row.input_payload["strategy_id"], Strategy.workspace_id == row.workspace_id))
@@ -31,18 +35,28 @@ def generate_image_for_run(db, row):
               f"Caption: {row.input_payload.get('caption', '')}\n"
               f"Visual requirements: {row.input_payload.get('image_requirements', '')}\n"
               f"Creative direction: {row.input_payload['prompt']}")
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{row.agent_model}:generateContent"
-    response = httpx.post(endpoint, headers={"x-goog-api-key": google_api_key},
-        json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "4:5"}}}, timeout=180.0)
-    response.raise_for_status()
-    candidates = response.json().get("candidates", [])
-    parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-    inline = next((p.get("inlineData") for p in parts if p.get("inlineData")), None)
-    if not inline:
-        raise RuntimeError("Image provider did not return an image")
+    if provider == "openai":
+        response = httpx.post("https://api.openai.com/v1/images/generations",
+            headers={"Authorization": f"Bearer {google_api_key}"},
+            json={"model": row.agent_model, "prompt": prompt, "n": 1}, timeout=180.0)
+        response.raise_for_status()
+        images = response.json().get("data", [])
+        if not images or not images[0].get("b64_json"):
+            raise RuntimeError("Image provider did not return an image")
+        inline = {"data": images[0]["b64_json"]}
+    else:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{row.agent_model}:generateContent"
+        response = httpx.post(endpoint, headers={"x-goog-api-key": google_api_key},
+            json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "4:5"}}}, timeout=180.0)
+        response.raise_for_status()
+        candidates = response.json().get("candidates", [])
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        inline = next((p.get("inlineData") for p in parts if p.get("inlineData")), None)
+        if not inline:
+            raise RuntimeError("Image provider did not return an image")
     data = base64.b64decode(inline["data"], validate=True)
     media_type = _detect_content_type(data[:32], "image")
-    if not media_type or media_type != inline.get("mimeType") or not data or len(data) > settings.r2_max_upload_bytes:
+    if not media_type or (inline.get("mimeType") and media_type != inline["mimeType"]) or not data or len(data) > settings.r2_max_upload_bytes:
         raise ValueError("Invalid generated image")
     key = f"workspaces/{row.workspace_id}/instagram/images/{uuid.uuid4().hex}{_MEDIA_TYPES['image'][media_type]}"
     client = _r2_client()

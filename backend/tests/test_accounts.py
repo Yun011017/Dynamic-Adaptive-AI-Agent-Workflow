@@ -120,7 +120,7 @@ class AccountApiTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/accounts/me/settings/google_api_key", headers=second).status_code, 204)
         self.assertFalse(self.client.get("/accounts/me/settings", headers=second).json()["google_api_key"])
         self.assertTrue(self.client.get("/accounts/me/settings", headers=first).json()["google_api_key"])
-        preferences = {"agent_provider": "openai", "agent_model": "gpt-example", "form_provider": "gemini", "form_model": "gemini-example", "image_model": "image-example"}
+        preferences = {"image_provider": "gemini", "agent_provider": "openai", "agent_model": "gpt-example", "form_provider": "gemini", "form_model": "gemini-example", "image_model": "image-example"}
         self.assertEqual(self.client.put("/accounts/me/preferences", headers=first, json=preferences).status_code, 200)
         self.assertEqual(self.client.get("/accounts/me/preferences", headers=first).json(), preferences)
         self.assertEqual(self.client.get("/accounts/me/preferences", headers=second).json()["agent_provider"], "gemini")

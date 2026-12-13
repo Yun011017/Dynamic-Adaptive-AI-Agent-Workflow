@@ -19,6 +19,18 @@ class ImageGenerationTests(unittest.TestCase):
 
     @patch('app.image_generation._r2_client')
     @patch('app.image_generation.httpx.post')
+    def test_openai_image_uses_selected_provider_and_model(self, post, r2):
+        self.row.agent_provider = 'openai'
+        post.return_value.json.return_value = {'data': [{'b64_json': base64.b64encode(self.png).decode()}]}
+        with patch.object(settings, 'openai_api_key', SecretStr('openai-test')), patch.object(type(settings), 'r2_enabled', True):
+            generate_image_for_run(self.db, self.row)
+        self.assertEqual(post.call_args.args[0], 'https://api.openai.com/v1/images/generations')
+        self.assertEqual(post.call_args.kwargs['json']['model'], self.row.agent_model)
+        self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'Bearer openai-test')
+        self.assertEqual(r2.return_value.put_object.call_args.kwargs['Body'], self.png)
+
+    @patch('app.image_generation._r2_client')
+    @patch('app.image_generation.httpx.post')
     def test_generated_image_is_stored_as_temporary_asset(self, post, r2):
         post.return_value.json.return_value = {'candidates': [{'content': {'parts': [{'inlineData': {'mimeType': 'image/png', 'data': base64.b64encode(self.png).decode()}}]}}]}
         with patch.object(settings, 'google_api_key', SecretStr('test')), patch.object(type(settings), 'r2_enabled', True), patch.object(settings, 'r2_bucket_name', 'bucket'), patch.object(settings, 'r2_public_base_url', 'https://media.example.test'):

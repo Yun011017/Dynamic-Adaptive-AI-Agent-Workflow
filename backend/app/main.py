@@ -528,7 +528,7 @@ def queue_image_generation(strategy_id: int, data: ImageGenerationRequest, db: D
     row = AgentRun(
         workspace_id=tenant, goal_id=strategy.goal_id, run_id=str(uuid.uuid4()), status="PENDING",
         input_payload={"job_type": "IMAGE_GENERATION", "strategy_id": strategy.id, **data.model_dump()},
-        agent_provider="gemini", agent_model=selected_models["image_model"],
+        agent_provider=selected_models.get("image_provider", "gemini"), agent_model=selected_models["image_model"],
     )
     db.add(row)
     db.commit()

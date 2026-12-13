@@ -57,6 +57,7 @@ def verify_sensitive_action(db: Session, account: Account, password: str):
 
 
 class ModelPreferences(BaseModel):
+    image_provider: Literal["gemini", "openai"] = "gemini"
     agent_provider: Literal["gemini", "openai", "claude"] = "gemini"
     agent_model: str = Field(default="gemini-3.5-flash-lite", min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._/-]+$")
     form_provider: Literal["gemini", "openai", "claude"] = "gemini"
@@ -87,6 +88,17 @@ def me(account: Account = Depends(current_account)):
 @router.get("/me/preferences", response_model=ModelPreferences)
 def get_preferences(account: Account = Depends(current_account)):
     return ModelPreferences(**(account.model_preferences or {}))
+
+
+@router.get("/me/models")
+def available_models(provider: Literal["gemini", "openai", "claude"], purpose: Literal["text", "image"] = "text", account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    from .workspace_credentials import personal_secret
+    from .model_catalog import list_models
+    try:
+        key = personal_secret(db, account.workspace_id, {"gemini": "google_api_key", "openai": "openai_api_key", "claude": "anthropic_api_key"}[provider])
+    except RuntimeError:
+        raise HTTPException(400, "請先儲存此供應商的個人 API key") from None
+    return {"models": list_models(provider, key, purpose)}
 
 
 @router.put("/me/preferences", response_model=ModelPreferences)
