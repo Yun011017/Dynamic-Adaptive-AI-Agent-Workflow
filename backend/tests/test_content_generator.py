@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from app.config import settings
 from app.content_generator import generate_content_draft, revise_content_draft_with_agent
 from app.schemas import ContentDraftCreate
 
@@ -29,6 +30,12 @@ def strategy():
 
 
 class ContentGeneratorTests(unittest.TestCase):
+    def setUp(self):
+        # Legacy shared-workspace tests must not depend on a local .env enabling accounts.
+        patcher = patch.object(settings, "personal_accounts_enabled", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_local_provider_returns_a_safe_carousel_draft(self):
         result = generate_content_draft(
             goal=goal(), strategy=strategy(), provider="local", model_name="deterministic-langgraph"

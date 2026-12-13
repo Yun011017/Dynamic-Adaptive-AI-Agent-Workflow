@@ -910,3 +910,109 @@ class PlatformTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PersonalAccountPublishFlowTests(unittest.TestCase):
+    """Register -> login -> save keys -> draft -> approve -> publish, in both auth modes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from cryptography.fernet import Fernet
+        from pydantic import SecretStr
+        from app.accounts import router as accounts_router
+        PlatformTests.setUpClass()
+        cls.addClassCleanup(PlatformTests.tearDownClass)
+        cls.patches = [
+            patch.object(settings, "personal_accounts_enabled", True),
+            patch.object(settings, "account_settings_encryption_key", SecretStr(Fernet.generate_key().decode())),
+            patch.object(settings, "meta_access_token", SecretStr("SHARED_TOKEN")),
+            patch.object(settings, "meta_ig_user_id", "SHARED_IG"),
+            patch("app.services.approval_service.validate_action_media", lambda action: None),
+        ]
+        for item in cls.patches:
+            item.start()
+            cls.addClassCleanup(item.stop)
+        if not any(getattr(route, "path", "") == "/accounts/register" for route in app.routes):
+            app.include_router(accounts_router)
+        cls.client = TestClient(app)
+
+    def publish(self, headers, *, via_worker, expect_success=True):
+        import asyncio
+        from datetime import datetime, timedelta, timezone
+        import httpx
+        from app.agent_worker import process_scheduled_publishing
+
+        goal = self.client.post("/goals", headers=headers, json={"title": "發文流程"})
+        self.assertEqual(goal.status_code, 201, goal.text)
+        strategy = self.client.post(f"/goals/{goal.json()['id']}/strategies", headers=headers,
+                                    json={"version": 1, "content": "策略"})
+        self.assertEqual(strategy.status_code, 201, strategy.text)
+        later = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        draft = self.client.post(f"/strategies/{strategy.json()['id']}/content-drafts", headers=headers, json={
+            "caption": "測試貼文", "image_urls": ["https://media.example.test/a.jpg"], "scheduled_at": later})
+        self.assertEqual(draft.status_code, 201, draft.text)
+        action_id = draft.json()["id"]
+        approval = self.client.post(f"/actions/{action_id}/approval-requests", headers=headers)
+        self.assertEqual(approval.status_code, 201, approval.text)
+        decided = self.client.post(f"/approval-requests/{approval.json()['id']}/decision", headers=headers,
+                                   json={"decision": "approved"})
+        self.assertEqual(decided.status_code, 200, decided.text)
+        with SessionLocal() as session:
+            action = session.get(ExecutionAction, action_id)
+            self.assertEqual(action.status, "SCHEDULED")
+            payload = dict(action.payload)
+            payload["scheduled_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            action.payload = payload
+            session.commit()
+
+        calls = []
+        async def fake_post(client, url, data=None, **kwargs):
+            calls.append((url.rsplit("/", 2)[-2], (data or {}).get("access_token")))
+            return httpx.Response(200, json={"id": "meta-1"}, request=httpx.Request("POST", url))
+        async def fake_get(client, url, params=None, **kwargs):
+            return httpx.Response(200, json={"status_code": "FINISHED"}, request=httpx.Request("GET", url))
+        async def no_sleep(_seconds):
+            return None
+        with patch.object(httpx.AsyncClient, "post", fake_post), patch.object(httpx.AsyncClient, "get", fake_get), \
+             patch.object(asyncio, "sleep", no_sleep):
+            if via_worker:
+                with SessionLocal() as session:
+                    result = process_scheduled_publishing(session) or ""
+                self.assertIn(f"Action {action_id} ", result)
+                if not expect_success:
+                    with SessionLocal() as session:
+                        action = session.get(ExecutionAction, action_id)
+                        self.assertEqual(action.status, "FAILED")
+                        return action.payload["publish_result"]["message"]
+            else:
+                response = self.client.post(f"/actions/{action_id}/execute", headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+        with SessionLocal() as session:
+            self.assertEqual(session.get(ExecutionAction, action_id).status, "SUCCEEDED")
+        return set(calls)
+
+    def test_platform_key_mode_publishes_with_shared_credentials(self):
+        headers = {"Authorization": "Bearer integration-test-key"}
+        self.assertEqual(self.publish(headers, via_worker=False), {("SHARED_IG", "SHARED_TOKEN")})
+        self.assertEqual(self.publish(headers, via_worker=True), {("SHARED_IG", "SHARED_TOKEN")})
+
+    def test_personal_account_publishes_with_its_own_credentials(self):
+        username = "flow" + secrets.token_hex(4)
+        registered = self.client.post("/accounts/register", json={"username": username, "password": "password123"})
+        self.assertEqual(registered.status_code, 201, registered.text)
+        login = self.client.post("/accounts/login", json={"username": username, "password": "password123"})
+        self.assertEqual(login.status_code, 200, login.text)
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        for name, value in {"meta_access_token": "PERSONAL_TOKEN", "meta_ig_user_id": "PERSONAL_IG"}.items():
+            saved = self.client.put(f"/accounts/me/settings/{name}", headers=headers, json={"value": value})
+            self.assertEqual(saved.status_code, 204, saved.text)
+        status = self.client.get("/accounts/me/settings", headers=headers).json()
+        self.assertTrue(status["meta_access_token"] and status["meta_ig_user_id"])
+        self.assertEqual(self.publish(headers, via_worker=False), {("PERSONAL_IG", "PERSONAL_TOKEN")})
+        self.assertEqual(self.publish(headers, via_worker=True), {("PERSONAL_IG", "PERSONAL_TOKEN")})
+
+    def test_personal_post_without_saved_meta_keys_fails_with_clear_reason(self):
+        username = "nokey" + secrets.token_hex(4)
+        token = self.client.post("/accounts/register", json={"username": username, "password": "password123"}).json()["access_token"]
+        message = self.publish({"Authorization": f"Bearer {token}"}, via_worker=True, expect_success=False)
+        self.assertIn("Instagram 帳號 ID 或 Meta 存取權杖", message)

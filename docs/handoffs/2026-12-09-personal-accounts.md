@@ -31,3 +31,11 @@
 4. 以假服務確認策略、貼文、圖片、表單和發布使用對應帳號的設定；缺少個人 key 或 worker 開關不一致時不可回退共用憑證。
 5. 確認原本 Development API key 的共用工作區及既有發布與表單流程仍正常。
 6. 前端檢查註冊、登入、儲存設定、登出及重登入；確認切換帳號不殘留上一個工作區畫面。
+
+## 發文失敗排查（2026-12-13）
+
+- 前端不會直接發文：核准並排程後，由 worker（`python -m app.agent_worker`）的排程發布處理；AI 產生貼文草稿也由 worker 執行。只啟動後端而沒有 worker 時，提案會停在排程或「等待 worker」。
+- GitHub Actions 的排程 worker 只會執行預設分支（main）的程式碼。本分支合併前，Actions worker 不認得個人帳號；要在合併前測試，請在本機用與後端相同的 `.env`（含 `PERSONAL_ACCOUNTS_ENABLED=true` 與同一把 `ACCOUNT_SETTINGS_ENCRYPTION_KEY`）啟動 worker。
+- 個人帳號發文需要在「個人 API 設定」存入 `Instagram 專業帳號 ID` 與 `Meta access token`；AI 草稿需要所選供應商的 API key（個人帳號沒有 `local` 模型可選）。
+- worker 的開關或加密金鑰與後端不一致時，發布紀錄與工作詳情會顯示對應原因（`PERSONAL_WORKER_DISABLED`、`PERSONAL_SETTINGS_KEY_MISSING`、`PERSONAL_SETTINGS_UNREADABLE`）。
+- `tests/test_platform.py` 的 `PersonalAccountPublishFlowTests` 以 PostgreSQL 驗證兩種模式從註冊、登入、存 key、建提案、審核到發文（API 與 worker）的完整流程，Meta API 以假回應取代。

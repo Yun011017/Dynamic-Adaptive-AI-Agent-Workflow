@@ -617,7 +617,7 @@ export default function Dashboard() {
       else setImageError("圖片工作完成，但沒有收到圖片，請重試。");
       setImageRun(null);
     } else if (run?.status === "FAILED") {
-      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
+      setImageError(run.error_code === "IMAGE_QUOTA_EXCEEDED" ? "圖片生成額度或請求次數已達限制，請確認 Gemini 額度後再試。" : run.error_code?.startsWith("PERSONAL_") && run.error_message ? `圖片生成失敗：${run.error_message}` : "圖片生成失敗，請確認圖片模型與素材儲存設定後重試。");
       setImageRun(null);
     }
   }, [runs, imageRun]);
@@ -653,7 +653,7 @@ export default function Dashboard() {
     if (run?.status === "FAILED") {
       setDraftGenerating(false);
       setDraftGenerationRun(null);
-      setError("內容草稿產生失敗，請檢查 worker 後再重試。");
+      setError(run.error_message ? `內容草稿產生失敗：${run.error_message}` : "內容草稿產生失敗，請檢查 worker 後再重試。");
     }
   }, [runs, draftGenerationRun, selectedStrategy, key, base]);
   useEffect(() => {
