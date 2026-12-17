@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import RefreshLabel from "./refresh-label";
 
 type Source = { source_id: string; name: string; config_id: number | null; enabled: boolean };
 type Registration = {
@@ -242,8 +243,8 @@ export default function RegistrationManagement({ apiBase, apiKey, initialGoalId 
         <h2 id="registration-title" className="mb-2 mt-2 text-3xl font-semibold">活動報名名單</h2>
         <p className="m-0 text-sm text-maker-muted">整合已同步表單，找出待確認的資料，準備活動作業名單。</p></div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => goals.length ? setRefresh((value) => value + 1) : setGoalsRefresh((value) => value + 1)} disabled={loading || goalsLoading || !!action || !apiKey}
-          className="rounded-xl border border-maker-line bg-white px-4 py-2 text-sm disabled:opacity-40">重新整理</button>
+        <button type="button" aria-label="重新整理報名名單" title="重新整理報名名單" aria-busy={loading || goalsLoading} onClick={() => goals.length ? setRefresh((value) => value + 1) : setGoalsRefresh((value) => value + 1)} disabled={loading || goalsLoading || !!action || !apiKey}
+          className="flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-maker-line bg-white px-4 py-2 text-sm disabled:opacity-40"><RefreshLabel refreshing={loading || goalsLoading} /></button>
         <button type="button" onClick={syncForms} disabled={loading || !!action || !syncable.length}
           className="rounded-xl border border-maker-blue px-4 py-2 text-sm text-maker-blue disabled:opacity-40">{action === "sync" ? "同步中…" : "同步表單回覆"}</button>
         <button type="button" onClick={() => exportCsv()} disabled={loading || !!action || !data?.total || filters.q !== query}

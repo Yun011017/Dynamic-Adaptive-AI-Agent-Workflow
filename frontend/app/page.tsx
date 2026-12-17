@@ -1,18 +1,19 @@
 export default function Home() {
   return (
     <main className="min-h-screen bg-[#f6f5ef] text-stone-900">
-      <nav className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
+      <nav className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-6 py-6">
         <a
           href="/"
-          className="font-mono text-sm font-bold tracking-widest text-blue-800"
+          className="shrink-0 whitespace-nowrap font-mono text-xs font-bold leading-snug tracking-wider text-blue-800 sm:text-sm sm:tracking-widest"
         >
-          Dynamic Adaptive AI Agent Workflow
+          <span className="block sm:inline">Dynamic Adaptive</span>{" "}
+          <span className="block sm:inline">AI Agent Workflow</span>
         </a>
-        <div className="flex items-center gap-5">
+        <div className="flex shrink-0 items-center gap-5">
           <a href="#features" className="hidden text-sm font-semibold text-stone-600 hover:text-blue-800 sm:block">功能介紹</a>
           <a href="#how-it-works" className="hidden text-sm font-semibold text-stone-600 hover:text-blue-800 sm:block">使用流程</a>
           <a href="/guide" target="_blank" rel="noopener noreferrer" className="hidden text-sm font-semibold text-stone-600 hover:text-blue-800 sm:block">使用手冊 ↗</a>
-          <a href="/workspace" className="rounded-full bg-blue-800 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-900">進入工作區 →</a>
+          <a href="/workspace" className="whitespace-nowrap rounded-full bg-blue-800 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-900">進入工作區 →</a>
         </div>
       </nav>
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 pb-24 pt-20 lg:grid-cols-2">

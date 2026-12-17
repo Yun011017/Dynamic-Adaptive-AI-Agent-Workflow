@@ -118,17 +118,17 @@ export default function FormBindingPanel({ strategyId, goalId, apiBase, apiKey, 
   }
 
   return (
-    <section aria-label="報名表單建立與綁定" className="mt-6 rounded-xl border border-maker-line bg-stone-50 p-5">
-      <div className="flex items-center justify-between gap-3">
+    <section aria-label="報名表單建立與綁定" className="mt-6 rounded-xl border border-maker-line bg-stone-50 px-5 py-6 sm:p-5">
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <h3 className="m-0 text-lg">報名表單建立與綁定</h3>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 gap-3 sm:flex sm:shrink-0 sm:gap-2">
           <button type="button" disabled={sourceBusy || !apiKey || !goalId} onClick={() => setShowAdd(!showAdd)}
-            className="rounded-lg bg-maker-blue px-3 py-2 text-sm text-white disabled:opacity-50">{showAdd ? "取消新增" : "自動建立表單"}</button>
-          <button type="button" disabled={loading || saving || sourceBusy || !apiKey} onClick={() => setRefresh((value) => value + 1)}
-            className="rounded-lg bg-white px-3 py-2 text-sm disabled:opacity-50">重新整理來源</button>
+            className="min-h-11 whitespace-nowrap rounded-lg bg-maker-blue px-3 py-2 text-sm text-white disabled:opacity-50">{showAdd ? "取消新增" : "自動建立表單"}</button>
+          <button type="button" aria-label="重新整理來源" title="重新整理來源" aria-busy={loading} disabled={loading || saving || sourceBusy || !apiKey} onClick={() => setRefresh((value) => value + 1)}
+            className="min-h-11 whitespace-nowrap rounded-lg bg-white px-3 py-2 text-sm disabled:opacity-50">{loading ? "更新中…" : "重新整理來源"}</button>
         </div>
       </div>
-      <p className="text-sm text-maker-muted">選擇這次宣傳使用的表單與執行紀錄，將報名歸到對應貼文。表單不需區分人工或 AI，綁定後會保留報名歸屬。</p>
+      <p className="mb-6 mt-5 text-sm leading-7 text-maker-muted sm:my-3 sm:leading-6">選擇這次宣傳使用的表單與執行紀錄，將報名歸到對應貼文。表單不需區分人工或 AI，綁定後會保留報名歸屬。</p>
       {showAdd && <form onSubmit={addSource} className="mb-5 space-y-3 rounded-lg border bg-white p-4">
           <h4 className="m-0 font-semibold">建立本活動的報名表單</h4>
           <p className="text-sm text-maker-muted">LLM 會依活動與策略產生表單說明及報名問題，保留姓名、是否為社員兩道必填題。回覆自動寫入固定試算表。</p>

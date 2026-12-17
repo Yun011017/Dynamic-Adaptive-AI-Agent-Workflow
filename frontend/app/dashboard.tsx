@@ -5,6 +5,7 @@ import FormBindingPanel from "./form-binding-panel";
 import RegistrationManagement from "./registration-management";
 import AccountAccess from "./account-access";
 import AccountSettings from "./account-settings";
+import RefreshLabel from "./refresh-label";
 
 const labels = {
   PENDING: "等待 worker",
@@ -434,6 +435,7 @@ export default function Dashboard() {
   const [draftRefreshing, setDraftRefreshing] = useState(false);
   const [workSubmitting, setWorkSubmitting] = useState(false);
   const [historyRefreshing, setHistoryRefreshing] = useState(false);
+  const [publicationRefreshing, setPublicationRefreshing] = useState(false);
   const [runOpeningId, setRunOpeningId] = useState<string | null>(null);
   const [runDeletingId, setRunDeletingId] = useState<string | null>(null);
   const [draftGenerationRun, setDraftGenerationRun] = useState<string | null>(
@@ -550,6 +552,17 @@ export default function Dashboard() {
       "/content-drafts/publication-history",
     )) as ContentDraft[];
     setPublicationDrafts(published);
+  };
+  const refreshPublicationHistory = async () => {
+    setPublicationRefreshing(true);
+    try {
+      await loadPublicationHistory();
+      setFeedback("發布紀錄已更新。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "無法更新發布紀錄。");
+    } finally {
+      setPublicationRefreshing(false);
+    }
   };
   const refreshDrafts = async (showFeedback = false) => {
     if (!selectedStrategy) return;
@@ -1510,12 +1523,12 @@ export default function Dashboard() {
           </p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">{workspaceView === "registrations" ? "活動報名資料整理" : "行銷建議工作"}</h1>
         </div>
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
-          <span className="w-full whitespace-nowrap pb-1 font-mono text-xs lg:w-auto lg:pb-0">
+        <div className="grid w-full min-w-0 grid-cols-2 items-stretch gap-3 lg:w-72 lg:shrink-0">
+          <span className="col-span-2 whitespace-nowrap pb-1 font-mono text-xs lg:text-right">
             {connection ? "● 後端已連線" : "● 尚未連線"}
           </span>
           {accountName ? <>
-            <button type="button" onClick={() => setAccountSettingsOpen(true)} className="min-h-11 min-w-0 flex-1 rounded-xl bg-blue-50 px-3 py-3 text-sm font-semibold text-maker-blue lg:flex-none"><span className="block truncate">{accountName}</span><span className="block whitespace-nowrap text-xs">個人 API 設定</span></button>
+            <button type="button" onClick={() => setAccountSettingsOpen(true)} className="min-h-11 min-w-0 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-maker-blue"><span className="block truncate">{accountName}</span><span className="mt-1 block whitespace-nowrap text-xs">個人 API 設定</span></button>
             <button type="button" onClick={async () => {
               try { await fetch(`${normal()}/accounts/logout`, { method: "POST", headers: { Authorization: `Bearer ${key}` } }); }
               finally { sessionStorage.removeItem("agentApiKey"); sessionStorage.removeItem("agentAccountName"); window.location.reload(); }
@@ -1684,7 +1697,7 @@ export default function Dashboard() {
           )}
         </section>
         <section className="rounded-2xl border border-maker-line bg-maker-paper p-6 shadow-panel">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-5 flex items-center justify-between gap-3">
             <div>
               <p className="m-0 font-mono text-xs font-semibold tracking-[.12em] text-maker-blue">
                 STRATEGY RUNS
@@ -1695,11 +1708,15 @@ export default function Dashboard() {
               </p>
             </div>
             <button
+              type="button"
+              aria-label="重新整理策略工作紀錄"
+              title="重新整理策略工作紀錄"
+              aria-busy={historyRefreshing}
               disabled={historyRefreshing}
               onClick={() => refreshHistory(true)}
-              className="rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {historyRefreshing ? "更新中…" : "重新整理"}
+              <RefreshLabel refreshing={historyRefreshing} />
             </button>
           </div>
           {strategyRuns.length ? (
@@ -1713,7 +1730,7 @@ export default function Dashboard() {
                     <button
                       disabled={runOpeningId === run.run_id}
                       onClick={() => openRun(run)}
-                      className="min-w-0 flex-1 text-left transition hover:opacity-75 disabled:cursor-wait disabled:opacity-60"
+                      className="col-span-3 min-w-0 flex-1 text-left transition hover:opacity-75 disabled:cursor-wait disabled:opacity-60 sm:col-span-1"
                     >
                       <strong
                         className="block truncate pr-2"
@@ -1723,17 +1740,20 @@ export default function Dashboard() {
                           ? "開啟策略工作中…"
                           : run.input_payload.goal}
                       </strong>
-                      <small className="mt-1 block font-mono text-xs text-maker-muted">
+                      <small className="mt-1 hidden font-mono text-xs text-maker-muted sm:block">
                         {new Date(run.created_at).toLocaleString("zh-TW")}
                       </small>
                     </button>
+                    <small className="min-w-0 font-mono text-xs text-maker-muted sm:hidden">
+                      {new Date(run.created_at).toLocaleString("zh-TW")}
+                    </small>
                     <Pill status={run.status} />
                     {!["PENDING", "RUNNING"].includes(run.status) && (
                       <button
                         type="button"
                         disabled={runDeletingId === run.run_id}
                         onClick={() => deleteStrategyRun(run)}
-                        className="rounded-lg px-3 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3"
                       >
                         {runDeletingId === run.run_id ? "刪除中…" : "刪除紀錄"}
                       </button>
@@ -1911,11 +1931,14 @@ export default function Dashboard() {
                 </h3>
                 <button
                   type="button"
+                  aria-label="重新整理內容提案"
+                  title="重新整理內容提案"
+                  aria-busy={draftRefreshing}
                   disabled={draftRefreshing}
                   onClick={() => refreshDrafts(true)}
-                  className="rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {draftRefreshing ? "更新中…" : "重新整理"}
+                  <RefreshLabel refreshing={draftRefreshing} />
                 </button>
               </div>
               {activeDrafts.length ? (
@@ -2507,7 +2530,7 @@ export default function Dashboard() {
             </p>
           </div>
           <span className="rounded-full bg-white px-3 py-1 text-sm font-semibold text-amber-800 shadow-sm">
-            {approvals.length} 則待審
+            {approvals.length} 則
           </span>
         </div>
 
@@ -2632,9 +2655,16 @@ export default function Dashboard() {
               顯示此工作區所有 Strategy 的已發布、發布中與發布失敗提案。
             </p>
           </div>
-          <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold text-maker-blue">
-            {publicationHistory.length} 則
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold text-maker-blue">
+              {publicationHistory.length} 則
+            </span>
+            <button type="button" aria-label="重新整理發布紀錄" title="重新整理發布紀錄" aria-busy={publicationRefreshing}
+              disabled={publicationRefreshing || !key} onClick={refreshPublicationHistory}
+              className="flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-stone-100 px-3 py-2 text-sm font-semibold text-maker-blue transition hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50">
+              <RefreshLabel refreshing={publicationRefreshing} />
+            </button>
+          </div>
         </div>
         {publicationHistory.length ? (
           <ul
